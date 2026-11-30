@@ -19,6 +19,12 @@ classify_runnable = RunnableLambda(classify)
 RUNS = 1
 RUN_NAME = "metrics-v6-tokencount-2"
 
+# Minimum acceptable value for each run-level score (names match run_metrics).
+THRESHOLDS = {
+    "accuracy": 0.93,
+    "precision_10.4": 0.85,
+}
+
 passes = defaultdict(int)
 totals = []
 langfuse = get_client()
@@ -165,4 +171,32 @@ for item_id, n in sorted(passes.items(), key=lambda kv: (kv[1], kv[0])):
     print(f"{item_id:<24}{n}/{RUNS}  {tag}")
 
 print_matrix(matrix)
-langfuse.flush()
+langfuse.flush()    # send traces before a possible non-zero exit
+
+
+def pooled_precision(code):
+    """Precision for one code over all runs, from the confusion matrix."""
+    predicted = sum(matrix[e][code] for e in CODES)    # column total
+    return matrix[code][code] / predicted if predicted else None
+
+
+measured = {"accuracy": sum(totals) / len(totals) if totals else None}
+for name in THRESHOLDS:
+    if name.startswith("precision_"):
+        measured[name] = pooled_precision(name.removeprefix("precision_"))
+
+failures = []
+for name, limit in THRESHOLDS.items():
+    value = measured.get(name)
+    if value is None:
+        failures.append(f"{name}: not measured (no predictions) < {limit}")
+    elif value < limit:
+        failures.append(f"{name}: {value:.2f} < {limit}")
+
+if failures:
+    print("\nGATE FAILED")
+    for f in failures:
+        print("  " + f)
+    sys.exit(1)
+
+print("\nGATE PASSED")
