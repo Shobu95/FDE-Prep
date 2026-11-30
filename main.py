@@ -1,0 +1,351 @@
+"""Chargeback dispute pipeline.
+
+Flow: intake -> classify -> (supervisor_review -> file_dispute | reject) | manual_review
+
+CLI:
+    python main.py run                             # run every test complaint through the graph
+    python main.py inspect <dispute_id>            # show a dispute's current state and history
+    python main.py review <dispute_id> <decision>  # approve/reject a dispute paused for review
+"""
+
+import sys
+import uuid
+from datetime import datetime, timezone
+from typing import Literal, TypedDict
+
+from dotenv import load_dotenv
+from langchain_groq import ChatGroq
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+from pydantic import BaseModel, Field
+from rules import cite, get_rules
+from langfuse import get_client
+from langfuse.langchain import CallbackHandler
+
+load_dotenv()
+
+CHECKPOINT_DB = "checkpoints.db"
+
+langfuse_handler = CallbackHandler()
+
+
+# ---------------------------------------------------------------------------
+# State: the dict that flows through every node
+# ---------------------------------------------------------------------------
+
+class DisputeState(TypedDict):
+    # Set by the caller
+    raw_complaint: str
+    dispute_id: str
+    # Set by intake
+    received_at: str
+    # Set by classify
+    reason_code: str
+    confidence: float
+    rationale: str
+    # Set by supervisor_review
+    supervisor_decision: str
+    # Set by the terminal node (file_dispute / reject / manual_review)
+    status: str
+    rules: list[dict]
+
+
+# ---------------------------------------------------------------------------
+# Classifier: reason codes, output schema, and the LLM
+# ---------------------------------------------------------------------------
+
+# The Visa reason codes the LLM chooses from
+REASON_CODES = """
+10.4 - Fraud, card-absent: the cardholder did not make or authorize the transaction and does not know who did. Purchases by family members or anyone the cardholder gave access to the card are not 10.4. the transaction happened online, by phone, or by mail, and that fraudulent use of the card in person at a store is not 10.4
+12.6 - Duplicate processing: the cardholder was charged more than once for the same single purchase. also covers being charged on the card for a purchase already paid by other means (cash, another card)
+13.1 - Merchandise/services not received: the cardholder paid for a one-off purchase that the merchant never delivered or provided. Does not cover cancelled subscriptions or recurring charges. if the cardholder cancelled, it isn't 13.1 (that's 13.7)
+13.3 - Not as described or defective: the merchandise arrived, but was damaged, defective, or materially different from what was ordered. counterfeit goods are excluded (Visa handles them separately, as 13.4), also covers services that were poorly performed, or caused damage
+OTHER - Does not clearly fit any code above, or it is unclear whether this is a valid dispute at all.
+"""
+
+def run_config(dispute_id: str, name: str) -> dict:
+    return {
+        "configurable": {"thread_id": dispute_id},
+        "callbacks": [langfuse_handler],
+        "run_name": name,
+        "metadata": {
+            "langfuse_session_id": dispute_id,
+            "langfuse_tags": ["dispute-agent"],
+        },
+    }
+
+
+# The structured output the LLM must return
+class Classification(BaseModel):
+    rationale: str = Field(description="One sentence explaining the choice")
+
+    reason_code: Literal["10.4", "12.6", "13.1", "13.3", "OTHER"] = Field(
+        description="The Visa reason code that best fits the complaint"
+    )
+
+    confidence: float = Field(description="Confidence from 0.0 to 1.0")
+
+
+# Created once at import time and reused by every classify call
+llm = ChatGroq(model="openai/gpt-oss-120b", temperature=0)
+classifier = llm.with_structured_output(Classification)
+
+
+def build_classify_prompt(complaint: str) -> str:
+    """Wrap the cardholder's complaint in the analyst instructions."""
+    return f"""\
+    You are a chargeback analyst at a card-issuing bank, reviewing disputes filed by cardholders.
+
+    Your task: classify the cardholder's complaint into the correct Visa reason code, with a confidence score and a one-sentence rationale.
+
+    Reason codes:
+    {REASON_CODES}
+
+    Rules:
+    - Classify by the main thing the cardholder is disputing, not every detail they mention.
+    - If the merchandise or service was received, it is not 13.1.
+    - If the complaint doesn't clearly fit a code above, or it's unclear whether this is a valid dispute at all, choose OTHER. Never force a complaint into the closest match.
+
+    <complaint>
+    {complaint}
+    </complaint>"""
+
+
+# ---------------------------------------------------------------------------
+# Nodes and routers, in the order a dispute moves through them.
+# Each node receives the full state and returns only the keys it changes.
+# ---------------------------------------------------------------------------
+
+def intake(state: DisputeState) -> dict:
+    """Stamp the dispute with the time it was received."""
+    return {"received_at": datetime.now(timezone.utc).isoformat()}
+
+
+def classify(state: DisputeState) -> dict:
+    """Ask the LLM for a reason code, confidence, and rationale."""
+    classification = classifier.invoke(build_classify_prompt(state["raw_complaint"]))
+    return {
+        "reason_code": classification.reason_code,
+        "confidence": classification.confidence,
+        "rationale": classification.rationale,
+    }
+
+def retrieve_rules(state: DisputeState) -> dict:
+    """Look up the Visa rule chunks that apply to the classified reason code."""
+    return {"rules": get_rules(state["reason_code"])}
+
+
+def route_after_classify(state: DisputeState) -> str:
+    """Unclassifiable disputes go to manual triage; the rest to a supervisor."""
+    if state["reason_code"] == "OTHER":
+        return "manual_review"
+    return "retrieve_rules"  # Next node is to retrieve rules before supervisor review
+
+
+def supervisor_review(state: DisputeState) -> dict:
+    """Pause the graph until a supervisor resumes it with 'approve' or 'reject'."""
+    decision = interrupt({
+        "dispute_id": state["dispute_id"],
+        "reason_code": state["reason_code"],
+        "rationale": state["rationale"],
+        "sources": cite(state["rules"]),
+
+    })
+    return {"supervisor_decision": decision}
+
+
+def route_after_review(state: DisputeState) -> str:
+    """Approved disputes get filed; rejected ones are closed."""
+    if state["supervisor_decision"] == "approve":
+        return "file_dispute"
+    return "reject"
+
+
+def file_dispute(state: DisputeState) -> dict:
+    """Terminal: file with Visa (placeholder for the real API call)."""
+    return {"status": "filed"}
+
+
+def reject(state: DisputeState) -> dict:
+    """Terminal: supervisor rejected (placeholder for logging / notifying the cardholder)."""
+    return {"status": "rejected"}
+
+
+def manual_review(state: DisputeState) -> dict:
+    """Terminal: hand off to a human analyst (placeholder for a triage queue)."""
+    return {"status": "needs_manual_triage"}
+
+
+# ---------------------------------------------------------------------------
+# Graph wiring
+# ---------------------------------------------------------------------------
+
+def build_graph() -> StateGraph:
+    """Wire the nodes above into the dispute flow."""
+    builder = StateGraph(DisputeState)
+
+    builder.add_node("intake", intake)
+    builder.add_node("classify", classify)
+    builder.add_node("supervisor_review", supervisor_review)
+    builder.add_node("file_dispute", file_dispute)
+    builder.add_node("reject", reject)
+    builder.add_node("manual_review", manual_review)
+    builder.add_node("retrieve_rules", retrieve_rules)
+
+    builder.add_edge(START, "intake")
+    builder.add_edge("intake", "classify")
+    builder.add_conditional_edges("classify", route_after_classify)
+    builder.add_edge("retrieve_rules", "supervisor_review")
+    builder.add_conditional_edges("supervisor_review", route_after_review)
+    builder.add_edge("file_dispute", END)
+    builder.add_edge("reject", END)
+    builder.add_edge("manual_review", END)
+
+    return builder
+
+
+# ---------------------------------------------------------------------------
+# CLI commands
+# ---------------------------------------------------------------------------
+
+# (complaint, expected reason code) pairs used by `run`
+TEST_CASES = [
+    (
+        "I ordered a jacket three weeks ago. Tracking says delivered but I never received it.",
+        "13.1",
+    ),
+    (
+        "There's a charge from an electronics store in Lagos. I've never been to Nigeria and didn't buy anything.",
+        "10.4",
+    ),
+    (
+        "I was charged twice for the same dinner, two identical amounts a minute apart.",
+        "12.6",
+    ),
+    (
+        "The laptop arrived with a cracked screen and doesn't turn on.",
+        "13.3",
+    ),
+    (
+        "I cancelled my gym membership in August but they still charged me in September.",
+        "OTHER",
+    ),
+    (
+        "Ordered a blue sofa, got a grey one, and it arrived two weeks late.",
+        "13.3",
+    ),
+    (
+        "My son used my card to buy game credits without asking me.",
+        "OTHER",
+    ),
+]
+
+
+def thread_config(dispute_id: str) -> dict:
+    """Each dispute is its own checkpoint thread, keyed by dispute_id."""
+    return run_config(dispute_id)
+
+
+def run_tests(graph):
+    """Push every test complaint through the graph and score the classifications."""
+    passed = 0
+    for complaint, expected in TEST_CASES:
+        dispute_id = str(uuid.uuid4())
+        result = graph.invoke(
+            {"raw_complaint": complaint, "dispute_id": dispute_id},
+            run_config(dispute_id, "dispute-run"),
+        )
+
+        is_pass = result["reason_code"] == expected
+        passed += is_pass
+
+        print(f"Dispute ID: {dispute_id}")
+        print(f"Complaint: {complaint}")
+        print(f"Expected: {expected}")
+        print(f"Got: {result['reason_code']}")
+        print("PASS" if is_pass else "FAIL")
+        print(f"Confidence: {result['confidence']}")
+        print(f"Rationale: {result['rationale']}")
+        # Disputes paused at supervisor_review have no status yet
+        print(f"Status: {result.get('status', 'awaiting_review')}")
+        print("---")
+    print(f"Total score: {passed}/{len(TEST_CASES)}")
+
+
+def inspect(graph, dispute_id):
+    """Print a dispute's current state, then every checkpoint it passed through."""
+    config = thread_config(dispute_id)
+    state = graph.get_state(config)
+    if not state.values:
+        print(f"No dispute found for {dispute_id}")
+        return
+
+    print(state.values)
+    for snapshot in graph.get_state_history(config):
+        print(f"Snapshot: {snapshot.next}, Values: {snapshot.values}")
+
+
+def review(graph, dispute_id, decision):
+    """Resume a dispute paused at supervisor_review with the supervisor's decision."""
+    if decision not in ("approve", "reject"):
+        print(f"Invalid decision: {decision}. Must be 'approve' or 'reject'.")
+        return
+
+    config = run_config(dispute_id, "dispute-review")
+    state = graph.get_state(config)
+    if not state.values:
+        print(f"No dispute found for {dispute_id}")
+        return
+    if state.next != ("supervisor_review",):
+        print(f"{dispute_id} is not awaiting review (status: {state.values.get('status')})")
+        return
+
+    result = graph.invoke(Command(resume=decision), config)
+    print(f"Final status for {dispute_id}: {result.get('status', 'unknown')}")
+
+
+def show(graph, dispute_id):
+    config = {"configurable": {"thread_id": dispute_id}}
+    state = graph.get_state(config)
+    if not state.values:
+        print(f"No dispute found for {dispute_id}")
+        return
+    if state.next != ("supervisor_review",):
+        print(f"{dispute_id} is not awaiting review (status: {state.values.get('status')})")
+        return
+    payload = state.tasks[0].interrupts[0].value
+    print(f"Dispute ID: {payload['dispute_id']}")
+    print(f"Reason code: {payload['reason_code']}")
+    print(f"Rationale: {payload['rationale']}")
+    print("Sources:")
+    for source in payload["sources"]:
+        print(f"  {source}")
+
+
+USAGE = "Usage: python main.py run | inspect <dispute_id> | review <dispute_id> <approve|reject> | show <dispute_id>"
+
+
+def main(argv):
+    """Dispatch the CLI command against a graph backed by the SQLite checkpointer."""
+    command, args = (argv[0], argv[1:]) if argv else (None, [])
+
+    with SqliteSaver.from_conn_string(CHECKPOINT_DB) as checkpointer:
+        graph = build_graph().compile(checkpointer=checkpointer)
+        get_client().shutdown()  # Initialize Langfuse client for logging
+
+        if command == "run":
+            run_tests(graph)
+        elif command == "inspect" and len(args) == 1:
+            inspect(graph, args[0])
+        elif command == "review" and len(args) == 2:
+            review(graph, args[0], args[1])
+        elif command == "show" and len(args) == 1:
+            show(graph, args[0])
+        else:
+            print(USAGE)
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
