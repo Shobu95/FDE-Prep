@@ -1,20 +1,29 @@
 """Chargeback dispute pipeline.
 
-Flow: intake -> classify -> (supervisor_review -> file_dispute | reject) | manual_review
+Flow: intake -> classify -> (retrieve_rules -> gather_evidence -> supervisor_review
+      -> file_dispute | reject) | manual_review
 
 CLI:
     python main.py run                             # run every test complaint through the graph
     python main.py inspect <dispute_id>            # show a dispute's current state and history
     python main.py review <dispute_id> <decision>  # approve/reject a dispute paused for review
+    python main.py show <dispute_id>               # show what the supervisor sees for a paused dispute
+    python main.py try <transaction_id> "<complaint>"  # run one dispute against a mock-bank transaction
 """
 
+import asyncio
+import json
 import sys
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal, TypedDict
 
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
+from langchain_core.runnables import RunnableConfig
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -49,6 +58,8 @@ class DisputeState(TypedDict):
     # Set by the terminal node (file_dispute / reject / manual_review)
     status: str
     rules: list[dict]
+    transaction_id: str
+    evidence: dict
 
 
 # ---------------------------------------------------------------------------
@@ -118,7 +129,10 @@ def build_classify_prompt(complaint: str) -> str:
 # ---------------------------------------------------------------------------
 
 def intake(state: DisputeState) -> dict:
-    """Stamp the dispute with the time it was received."""
+    """Stamp the dispute with the time it was received. The clock is injectable: if the
+    caller already set received_at (tests pass the seeded bank's 2026-11-01), keep it."""
+    if state.get("received_at"):
+        return {}
     return {"received_at": datetime.now(timezone.utc).isoformat()}
 
 
@@ -136,11 +150,85 @@ def retrieve_rules(state: DisputeState) -> dict:
     return {"rules": get_rules(state["reason_code"])}
 
 
+# The mock bank, run as an MCP server over stdio. sys.executable is this venv's Python,
+# so the server gets the same packages; the absolute path works from any working directory.
+MCP_CLIENT = MultiServerMCPClient({
+    "bank": {
+        "transport": "stdio",
+        "command": sys.executable,
+        "args": [str(Path(__file__).parent / "bank" / "server.py")],
+    }
+})
+
+
+def _parse(result) -> dict:
+    """MCP tools return a list of content blocks; ours hold one text block of JSON."""
+    return json.loads(result[0]["text"])
+
+
+async def _gather(transaction_id: str, as_of: str, config: RunnableConfig) -> dict:
+    """config is the node's run config: passing it to every tool call puts the calls
+    in the dispute's trace (Langfuse callback) instead of leaving them untraced."""
+    async with MCP_CLIENT.session("bank") as session:   # one server process for all calls
+        tools = {t.name: t for t in await load_mcp_tools(session)}
+
+        async def call(name: str, **args) -> dict:
+            return _parse(await tools[name].ainvoke(args, config=config))
+
+        txn = await tools["get_transaction"].ainvoke({"transaction_id": transaction_id}, config=config)
+        print(type(txn), txn)   # raw shape from the adapter, before parsing
+        txn = _parse(txn)
+        if "error" in txn:
+            return {"error": txn["error"]}
+
+        return {
+            "transaction": txn,
+            "history": await call("get_card_merchant_history", transaction_id=transaction_id),
+            "prior_disputes": await call("get_prior_disputes", card_id=txn["card_id"]),
+            "merchant_stats": await call("get_merchant_dispute_stats",
+                                         transaction_id=transaction_id, as_of=as_of),
+        }
+
+
+def gather_evidence(state: DisputeState, config: RunnableConfig) -> dict:
+    """Pull the transaction and its card/merchant context from the bank.
+    as_of is received_at: merchant stats are counted up to when the dispute came in."""
+    if not state.get("transaction_id"):
+        return {"evidence": {"error": "no transaction_id on the dispute"}}
+    evidence = asyncio.run(_gather(state["transaction_id"], state["received_at"], config))
+    return {"evidence": evidence}
+
+
 def route_after_classify(state: DisputeState) -> str:
     """Unclassifiable disputes go to manual triage; the rest to a supervisor."""
     if state["reason_code"] == "OTHER":
         return "manual_review"
     return "retrieve_rules"  # Next node is to retrieve rules before supervisor review
+
+
+def summarize_evidence(evidence: dict) -> list[str]:
+    """Format the bank evidence as plain lines for the supervisor. Done in code, not by
+    an LLM, so every fact the tools computed shows up exactly, every time."""
+    if "error" in evidence:
+        return [f"EVIDENCE UNAVAILABLE: {evidence['error']}"]
+    t = evidence["transaction"]
+    h = evidence["history"]
+    p = evidence["prior_disputes"]
+    m = evidence["merchant_stats"]
+
+    def yes_no(flag: bool) -> str:
+        return "yes" if flag else "no"
+
+    return [
+        f"Transaction: {t['amount']} {t['currency']} at {t['merchant_id']}, {t['channel']}, {t['timestamp']}",
+        f"Refunded: {yes_no(t['fully_refunded'])}",
+        f"Possible duplicates: {len(h['possible_duplicates'])}",
+        f"Prior undisputed purchases at this merchant (120–365 days): {len(h['prior_undisputed'])}, "
+        f"CE3.0 eligible: {yes_no(h['ce3_eligible'])}",
+        f"Cardholder disputes in last 365 days: {p['count_last_365_days']}",
+        f"Merchant: {m['disputes']} disputes from {m['distinct_cards']} cards in the "
+        f"{m['window_days']} days before {m['as_of']}, by code: {m['by_reason_code']}",
+    ]
 
 
 def supervisor_review(state: DisputeState) -> dict:
@@ -150,6 +238,7 @@ def supervisor_review(state: DisputeState) -> dict:
         "reason_code": state["reason_code"],
         "rationale": state["rationale"],
         "sources": cite(state["rules"]),
+        "evidence": summarize_evidence(state["evidence"]),
 
     })
     return {"supervisor_decision": decision}
@@ -192,11 +281,13 @@ def build_graph() -> StateGraph:
     builder.add_node("reject", reject)
     builder.add_node("manual_review", manual_review)
     builder.add_node("retrieve_rules", retrieve_rules)
+    builder.add_node("gather_evidence", gather_evidence)
 
     builder.add_edge(START, "intake")
     builder.add_edge("intake", "classify")
     builder.add_conditional_edges("classify", route_after_classify)
-    builder.add_edge("retrieve_rules", "supervisor_review")
+    builder.add_edge("retrieve_rules", "gather_evidence")
+    builder.add_edge("gather_evidence", "supervisor_review")
     builder.add_conditional_edges("supervisor_review", route_after_review)
     builder.add_edge("file_dispute", END)
     builder.add_edge("reject", END)
@@ -244,7 +335,29 @@ TEST_CASES = [
 
 def thread_config(dispute_id: str) -> dict:
     """Each dispute is its own checkpoint thread, keyed by dispute_id."""
-    return run_config(dispute_id)
+    return run_config(dispute_id, "dispute-inspect")
+
+
+# The mock bank's data is frozen at this time (bank/seed.py NOW). Disputes run with `try`
+# are stamped with it, so the merchant stats window lines up with the seeded disputes.
+SEED_NOW = "2026-11-01T00:00:00+00:00"
+
+
+def try_one(graph, transaction_id: str, complaint: str):
+    """Run one complaint about a mock-bank transaction through the graph."""
+    dispute_id = str(uuid.uuid4())
+    result = graph.invoke(
+        {
+            "raw_complaint": complaint,
+            "dispute_id": dispute_id,
+            "transaction_id": transaction_id,
+            "received_at": SEED_NOW,
+        },
+        run_config(dispute_id, "dispute-try"),
+    )
+    print(f"Dispute ID: {dispute_id}")
+    print(f"Reason code: {result['reason_code']} (confidence {result['confidence']})")
+    print(f"Status: {result.get('status', 'awaiting_review')}")
 
 
 def run_tests(graph):
@@ -321,9 +434,14 @@ def show(graph, dispute_id):
     print("Sources:")
     for source in payload["sources"]:
         print(f"  {source}")
+    print("Evidence:")
+    # .get: disputes paused before evidence existed have none in their payload
+    for line in payload.get("evidence", ["(none recorded)"]):
+        print(f"  {line}")
 
 
-USAGE = "Usage: python main.py run | inspect <dispute_id> | review <dispute_id> <approve|reject> | show <dispute_id>"
+USAGE = ("Usage: python main.py run | inspect <dispute_id> | review <dispute_id> <approve|reject>"
+         " | show <dispute_id> | try <transaction_id> \"<complaint>\"")
 
 
 def main(argv):
@@ -342,6 +460,8 @@ def main(argv):
             review(graph, args[0], args[1])
         elif command == "show" and len(args) == 1:
             show(graph, args[0])
+        elif command == "try" and len(args) == 2:
+            try_one(graph, args[0], args[1])
         else:
             print(USAGE)
             sys.exit(1)

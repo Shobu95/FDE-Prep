@@ -8,3 +8,5 @@ langchain-chroma==1.1.0   # main.py imports rules.py, which imports Chroma
 langfuse==5.2.0
 pydantic==2.14.1
 python-dotenv==1.2.4
+mcp>=1.24,<2
+langchain-mcp-adapters==0.3.2
