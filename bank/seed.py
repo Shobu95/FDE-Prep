@@ -46,13 +46,12 @@ def scenario_fake_online(db):
     txn(db, "txn-fake-1", "card-fake", "m-bistro", 48.50, t, channel="in_person")
 
 def scenario_ce3(db):
-    # cardholder has a history with this merchant: 3 older undisputed online charges, then one disputed
+    # cardholder has a history with this merchant: 3 older undisputed online charges, then a new one.
+    # txn-ce3-1 is the charge being disputed now, so no dispute row for it: the pipeline files that one.
     db.execute("INSERT INTO cardholders VALUES ('card-ce3', 'Ayesha Khan', '4417')")
     for i, days in enumerate([280, 200, 150], 1):
         txn(db, f"txn-ce3-old-{i}", "card-ce3", "m-bistro", 48.50, NOW - timedelta(days=days), channel="online")
-    t = NOW - timedelta(days=1)
-    txn(db, "txn-ce3-1", "card-ce3", "m-bistro", 48.50, t, channel="online")
-    dispute(db, "dispute-ce3-1", "card-ce3", "m-bistro", "txn-ce3-1", "10.4", t + timedelta(hours=1), outcome=None)
+    txn(db, "txn-ce3-1", "card-ce3", "m-bistro", 48.50, NOW - timedelta(days=1), channel="online")
 
 def scenario_refunded(db):
     # 12.9 holds: a cardholder reports a charge that was refunded

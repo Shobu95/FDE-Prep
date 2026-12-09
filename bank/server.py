@@ -1,12 +1,11 @@
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from mcp.server import MCPServer
+from mcp.server.fastmcp import FastMCP
 
 DB = Path(__file__).parent / "bank.db"
 NOW = datetime(2026, 11, 1, tzinfo=timezone.utc)   # same as seed.py: the seeded data is frozen at this date
-mcp = MCPServer("bank")
-
+mcp = FastMCP("bank")
 
 def query(sql: str, params: tuple = ()) -> list[dict]:
     with sqlite3.connect(DB) as db:
