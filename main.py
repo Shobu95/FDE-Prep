@@ -1,7 +1,7 @@
 """Chargeback dispute pipeline.
 
-Flow: intake -> classify -> (retrieve_rules -> gather_evidence -> supervisor_review
-      -> file_dispute | reject) | manual_review
+Flow: intake -> classify -> (retrieve_rules -> gather_evidence -> assess
+      -> supervisor_review -> file_dispute | reject) | manual_review
 
 CLI:
     python main.py run                             # run every test complaint through the graph
@@ -12,8 +12,11 @@ CLI:
 """
 
 import asyncio
+import concurrent.futures
+import contextvars
 import json
 import sys
+import textwrap
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +32,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 from rules import cite, get_rules
+from assess import assess, summarize_evidence
 from langfuse import get_client
 from langfuse.langchain import CallbackHandler
 
@@ -60,6 +64,8 @@ class DisputeState(TypedDict):
     rules: list[dict]
     transaction_id: str
     evidence: dict
+    # Set by assess
+    case_file: dict
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +172,20 @@ def _parse(result) -> dict:
     return json.loads(result[0]["text"])
 
 
+def run_async(coro):
+    """Run a coroutine from sync code, whether or not an event loop is already running.
+    Callers like Langfuse's run_experiment (or a notebook, or an async server) run this
+    graph inside a loop, where asyncio.run() refuses to start a second one; then the
+    coroutine gets its own loop on a worker thread."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)                      # no loop: the normal CLI path
+    ctx = contextvars.copy_context()                  # carry context (tracing state) into the worker thread
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(ctx.run, asyncio.run, coro).result()
+
+
 async def _gather(transaction_id: str, as_of: str, config: RunnableConfig) -> dict:
     """config is the node's run config: passing it to every tool call puts the calls
     in the dispute's trace (Langfuse callback) instead of leaving them untraced."""
@@ -195,7 +215,7 @@ def gather_evidence(state: DisputeState, config: RunnableConfig) -> dict:
     as_of is received_at: merchant stats are counted up to when the dispute came in."""
     if not state.get("transaction_id"):
         return {"evidence": {"error": "no transaction_id on the dispute"}}
-    evidence = asyncio.run(_gather(state["transaction_id"], state["received_at"], config))
+    evidence = run_async(_gather(state["transaction_id"], state["received_at"], config))
     return {"evidence": evidence}
 
 
@@ -206,31 +226,6 @@ def route_after_classify(state: DisputeState) -> str:
     return "retrieve_rules"  # Next node is to retrieve rules before supervisor review
 
 
-def summarize_evidence(evidence: dict) -> list[str]:
-    """Format the bank evidence as plain lines for the supervisor. Done in code, not by
-    an LLM, so every fact the tools computed shows up exactly, every time."""
-    if "error" in evidence:
-        return [f"EVIDENCE UNAVAILABLE: {evidence['error']}"]
-    t = evidence["transaction"]
-    h = evidence["history"]
-    p = evidence["prior_disputes"]
-    m = evidence["merchant_stats"]
-
-    def yes_no(flag: bool) -> str:
-        return "yes" if flag else "no"
-
-    return [
-        f"Transaction: {t['amount']} {t['currency']} at {t['merchant_id']}, {t['channel']}, {t['timestamp']}",
-        f"Refunded: {yes_no(t['fully_refunded'])}",
-        f"Possible duplicates: {len(h['possible_duplicates'])}",
-        f"Prior undisputed purchases at this merchant (120–365 days): {len(h['prior_undisputed'])}, "
-        f"CE3.0 eligible: {yes_no(h['ce3_eligible'])}",
-        f"Cardholder disputes in last 365 days: {p['count_last_365_days']}",
-        f"Merchant: {m['disputes']} disputes from {m['distinct_cards']} cards in the "
-        f"{m['window_days']} days before {m['as_of']}, by code: {m['by_reason_code']}",
-    ]
-
-
 def supervisor_review(state: DisputeState) -> dict:
     """Pause the graph until a supervisor resumes it with 'approve' or 'reject'."""
     decision = interrupt({
@@ -239,7 +234,7 @@ def supervisor_review(state: DisputeState) -> dict:
         "rationale": state["rationale"],
         "sources": cite(state["rules"]),
         "evidence": summarize_evidence(state["evidence"]),
-
+        "case_file": state["case_file"],
     })
     return {"supervisor_decision": decision}
 
@@ -282,12 +277,14 @@ def build_graph() -> StateGraph:
     builder.add_node("manual_review", manual_review)
     builder.add_node("retrieve_rules", retrieve_rules)
     builder.add_node("gather_evidence", gather_evidence)
+    builder.add_node("assess", assess)
 
     builder.add_edge(START, "intake")
     builder.add_edge("intake", "classify")
     builder.add_conditional_edges("classify", route_after_classify)
     builder.add_edge("retrieve_rules", "gather_evidence")
-    builder.add_edge("gather_evidence", "supervisor_review")
+    builder.add_edge("gather_evidence", "assess")
+    builder.add_edge("assess", "supervisor_review")
     builder.add_conditional_edges("supervisor_review", route_after_review)
     builder.add_edge("file_dispute", END)
     builder.add_edge("reject", END)
@@ -418,6 +415,35 @@ def review(graph, dispute_id, decision):
     print(f"Final status for {dispute_id}: {result.get('status', 'unknown')}")
 
 
+def print_case_file(case: dict | None):
+    """Most trusted first: the verdict and checks are facts computed in code, then the
+    recommendation and who set it, and last the model's own summary."""
+    if case is None:
+        print("Case file: (none recorded)")      # paused before assess existed
+        return
+    print(f"Verdict: {case['verdict'].upper()}")
+    for c in case["checks"]:
+        print(f"  ✓ {c['result']}  {c['check']}: {c['detail']}")
+    if not case["checks"]:
+        print("  (no checks raised)")
+
+    source = case.get("decided_by", "model")        # case files from before decided_by: the model's
+    print(f"Recommendation: {case['recommendation']}  (set by {source}: verdict is {case['verdict']})")
+
+    print(f"Summary: {case['summary']}")
+
+    print("Requirements:")
+    for r in case["requirements"]:
+        lines = textwrap.wrap(f"{r['requirement']} ({r['citation']})", width=60)
+        who = r.get("provided_by", "")             # older case files lack it
+        print(f"  {'[' + r['status'] + ']':<18}{lines[0]:<62}{who}".rstrip())
+        for line in lines[1:]:
+            print(f"  {'':<18}{line}")
+    print(f"Gaps: {'none' if not case['gaps'] else ''}")
+    for gap in case["gaps"]:
+        print(f"  - {gap}")
+
+
 def show(graph, dispute_id):
     config = {"configurable": {"thread_id": dispute_id}}
     state = graph.get_state(config)
@@ -431,6 +457,9 @@ def show(graph, dispute_id):
     print(f"Dispute ID: {payload['dispute_id']}")
     print(f"Reason code: {payload['reason_code']}")
     print(f"Rationale: {payload['rationale']}")
+    print()
+    print_case_file(payload.get("case_file"))
+    print()
     print("Sources:")
     for source in payload["sources"]:
         print(f"  {source}")
@@ -450,21 +479,22 @@ def main(argv):
 
     with SqliteSaver.from_conn_string(CHECKPOINT_DB) as checkpointer:
         graph = build_graph().compile(checkpointer=checkpointer)
-        get_client().shutdown()  # Initialize Langfuse client for logging
-
-        if command == "run":
-            run_tests(graph)
-        elif command == "inspect" and len(args) == 1:
-            inspect(graph, args[0])
-        elif command == "review" and len(args) == 2:
-            review(graph, args[0], args[1])
-        elif command == "show" and len(args) == 1:
-            show(graph, args[0])
-        elif command == "try" and len(args) == 2:
-            try_one(graph, args[0], args[1])
-        else:
-            print(USAGE)
-            sys.exit(1)
+        try:
+            if command == "run":
+                run_tests(graph)
+            elif command == "inspect" and len(args) == 1:
+                inspect(graph, args[0])
+            elif command == "review" and len(args) == 2:
+                review(graph, args[0], args[1])
+            elif command == "show" and len(args) == 1:
+                show(graph, args[0])
+            elif command == "try" and len(args) == 2:
+                try_one(graph, args[0], args[1])
+            else:
+                print(USAGE)
+                sys.exit(1)
+        finally:
+            get_client().shutdown()   # flush traces on the way out, even on error
 
 
 if __name__ == "__main__":
