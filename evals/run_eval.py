@@ -16,8 +16,10 @@ from langfuse.langchain import CallbackHandler
 
 classify_runnable = RunnableLambda(classify)
 
-RUNS = 1
-RUN_NAME = "metrics-v6-tokencount-2"
+import os
+
+RUNS = int(os.environ.get("EVAL_RUNS", "3"))
+RUN_NAME = f"ci-{os.environ['GITHUB_SHA'][:7]}" if "GITHUB_SHA" in os.environ else "local"
 
 # Minimum acceptable value for each run-level score (names match run_metrics).
 THRESHOLDS = {
