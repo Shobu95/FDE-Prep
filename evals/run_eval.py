@@ -140,9 +140,18 @@ for i in range(1, RUNS + 1):
         task=task,
         evaluators=[exact_match, token_count],
         run_evaluators=[run_metrics],
-        max_concurrency=2,
+        max_concurrency=1,   # 2 at once (~1,000 tokens each) crossed Groq's 8,000 tokens/min: 429s
     )
     print(result.format())
+
+    # run_experiment drops items whose task raised (e.g. a 429) and only logs them, so the
+    # scores above would cover fewer items than the dataset: no verdict from a partial run
+    errored = len(dataset.items) - len(result.item_results)
+    if errored:
+        print(f"\nINFRASTRUCTURE FAILURE: {errored}/{len(dataset.items)} items errored "
+              f"(check for 429 rate limits). No quality verdict possible.")
+        langfuse.flush()    # send traces before exiting
+        sys.exit(2)
 
     print(f"\nFAILURES (run {i})")
     correct = 0
