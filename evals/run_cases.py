@@ -6,7 +6,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 load_dotenv()
 sys.path.insert(0, ".")
-from main import build_graph
+from main import build_graph, submit_dispute
 
 langfuse = get_client()
 graph = build_graph().compile(checkpointer=InMemorySaver())
@@ -30,11 +30,11 @@ def task(*, item, **kwargs):
     time.sleep(PAUSE_SECONDS)                        # stay under the per-minute token cap
     inp = item["input"]
     dispute_id = f"eval-{inp['case_id']}"
-    state = graph.invoke(
-        {"raw_complaint": inp["complaint"], "transaction_id": inp["transaction_id"],
-         "dispute_id": dispute_id, "received_at": NOW},
+    state = submit_dispute(
+        graph, inp["complaint"], inp["transaction_id"],
         # The callback puts the graph's nodes and tool calls inside this item's eval trace
         {"configurable": {"thread_id": dispute_id}, "callbacks": [CallbackHandler()]},
+        dispute_id=dispute_id, received_at=NOW,
     )
     cf = state.get("case_file", {})
     return {

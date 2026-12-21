@@ -33,6 +33,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 from rules import cite, get_rules
 from assess import assess, summarize_evidence
+from redact import redact, contains_card
 from langfuse import get_client
 from langfuse.langchain import CallbackHandler
 
@@ -137,6 +138,10 @@ def build_classify_prompt(complaint: str) -> str:
 def intake(state: DisputeState) -> dict:
     """Stamp the dispute with the time it was received. The clock is injectable: if the
     caller already set received_at (tests pass the seeded bank's 2026-11-01), keep it."""
+    # Alarm, not a fix: complaints are redacted in submit_dispute. Redacting here instead
+    # would hide whichever caller bypassed it
+    if contains_card(state["raw_complaint"]):
+        raise ValueError("Unredacted card number reached intake: a caller bypassed submit_dispute")
     if state.get("received_at"):
         return {}
     return {"received_at": datetime.now(timezone.utc).isoformat()}
@@ -340,18 +345,20 @@ def thread_config(dispute_id: str) -> dict:
 SEED_NOW = "2026-11-01T00:00:00+00:00"
 
 
+def submit_dispute(graph, complaint: str, transaction_id: str | None, config: dict, **extra) -> dict:
+    """The single way a new complaint enters the graph: redacted before the first checkpoint,
+    trace or prompt sees it. (review resumes with Command and carries no complaint text.)"""
+    return graph.invoke(
+        {"raw_complaint": redact(complaint), "transaction_id": transaction_id, **extra},
+        config,
+    )
+
+
 def try_one(graph, transaction_id: str, complaint: str):
     """Run one complaint about a mock-bank transaction through the graph."""
     dispute_id = str(uuid.uuid4())
-    result = graph.invoke(
-        {
-            "raw_complaint": complaint,
-            "dispute_id": dispute_id,
-            "transaction_id": transaction_id,
-            "received_at": SEED_NOW,
-        },
-        run_config(dispute_id, "dispute-try"),
-    )
+    result = submit_dispute(graph, complaint, transaction_id, run_config(dispute_id, "dispute-try"),
+                            dispute_id=dispute_id, received_at=SEED_NOW)
     print(f"Dispute ID: {dispute_id}")
     print(f"Reason code: {result['reason_code']} (confidence {result['confidence']})")
     print(f"Status: {result.get('status', 'awaiting_review')}")
@@ -362,10 +369,9 @@ def run_tests(graph):
     passed = 0
     for complaint, expected in TEST_CASES:
         dispute_id = str(uuid.uuid4())
-        result = graph.invoke(
-            {"raw_complaint": complaint, "dispute_id": dispute_id},
-            run_config(dispute_id, "dispute-run"),
-        )
+        # No transaction: these test complaints only exercise classification
+        result = submit_dispute(graph, complaint, None, run_config(dispute_id, "dispute-run"),
+                                dispute_id=dispute_id)
 
         is_pass = result["reason_code"] == expected
         passed += is_pass

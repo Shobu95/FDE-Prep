@@ -9,6 +9,7 @@ DATASET = sys.argv[1]
 load_dotenv()
 sys.path.insert(0, ".")          # so we can import main.py from the project root
 from main import classify
+from redact import redact
 from collections import defaultdict
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.runnables import RunnableLambda
@@ -40,7 +41,9 @@ def task(*, item, **kwargs):
     # of every LLM call made during this item.
     usage = UsageMetadataCallbackHandler()
     patch = classify_runnable.invoke(
-        {"raw_complaint": item.input["complaint"]},
+        # classify is called directly, not through submit_dispute, so redact here: otherwise
+        # the complaint reaches the Groq prompt and the trace unredacted
+        {"raw_complaint": redact(item.input["complaint"])},
         config={"callbacks": [CallbackHandler(), usage]},
     )
     calls = usage.usage_metadata.values()     # one entry per model name
