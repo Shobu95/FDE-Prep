@@ -92,7 +92,7 @@ def summary(*, item_results, **kwargs):
 
 result = langfuse.run_experiment(
     name="case-outcomes",
-    run_name="assess-v2",
+    run_name=sys.argv[1] if len(sys.argv) > 1 else "assess-v2",
     data=data,
     task=task,
     evaluators=[code_match, verdict_match, recommendation_ok, model_agrees],
