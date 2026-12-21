@@ -1,33 +1,41 @@
+import re
 from typing import Literal
 
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
-from pydantic import BaseModel, Field
+from pydantic import Field, create_model
 
 from checks import run_checks
 from rules import search_rules
 
-load_dotenv()   # _assessor below is built at import time and needs GROQ_API_KEY
+load_dotenv()   # _llm below is built at import time and needs GROQ_API_KEY
 
 
-class Requirement(BaseModel):
-    requirement: str = Field(description="One evidence requirement from the rulebook, in plain words")
-    citation: str = Field(description="Section and page it comes from, e.g. '13.1 p.56'")
-    # provided_by comes before status: decide who supplies it first, then judge it
-    provided_by: Literal["bank", "cardholder", "merchant"] = Field(
-        description="Who would supply this evidence")
-    status: Literal["met", "not_met", "not_applicable"] = Field(
-        description="Judge only from the bank's records and the checks")
-
-
-class CaseDraft(BaseModel):
-    """What the LLM writes."""
-    summary: str = Field(description=(
-        "2-3 sentences for the issuer's supervisor: what is claimed, what the bank's records show, "
-        "and what that means for filing. Never address or instruct the merchant. "
-        "Do not list missing evidence: that comes from the requirements."))
-    requirements: list[Requirement]
-    recommendation: Literal["file", "do_not_file", "request_more_info"]
+def make_draft_model(labels: list[str]):
+    """What the LLM writes, built per dispute: citation is an enum of the exact [label]s
+    put in this prompt, so the model can only cite rule text it was shown."""
+    # Literal needs at least one value; with no rules sent, fall back to free text (the
+    # verifier then marks every citation invalid)
+    Label = Literal[tuple(labels)] if labels else str
+    Requirement = create_model(
+        "Requirement",
+        requirement=(str, Field(description="One evidence requirement from the rulebook, in plain words")),
+        citation=(Label, Field(description="The [label] of the rule text this comes from")),
+        # provided_by comes before status: decide who supplies it first, then judge it
+        provided_by=(Literal["bank", "cardholder", "merchant"],
+                     Field(description="Who would supply this evidence")),
+        status=(Literal["met", "not_met", "not_applicable"],
+                Field(description="Judge only from the bank's records and the checks")),
+    )
+    return create_model(
+        "CaseDraft",
+        summary=(str, Field(description=(
+            "2-3 sentences for the issuer's supervisor: what is claimed, what the bank's records show, "
+            "and what that means for filing. Never address or instruct the merchant. "
+            "Do not list missing evidence: that comes from the requirements."))),
+        requirements=(list[Requirement], ...),
+        recommendation=(Literal["file", "do_not_file", "request_more_info"], ...),
+    )
 
 
 VERDICT_ORDER = ["blocked", "contradicted", "weakened", "supported", "unverified"]
@@ -94,7 +102,8 @@ def summarize_evidence(evidence: dict) -> list[str]:
     ]
 
 
-_assessor = ChatGroq(model="openai/gpt-oss-120b", temperature=0).with_structured_output(CaseDraft)
+# The schema changes per dispute, so with_structured_output is applied per call in assess
+_llm = ChatGroq(model="openai/gpt-oss-120b", temperature=0)
 
 
 CE3_QUERY = "What data must the merchant provide to qualify for Compelling Evidence 3.0?"
@@ -121,6 +130,16 @@ def strip_overlap(prev: str, cur: str, max_len: int = 200) -> str:
     return cur
 
 
+def rule_label(rule: dict) -> str:
+    """The label a chunk is shown under in the prompt, and the only citations allowed."""
+    return f"{rule['section']} {rule['pages']}"
+
+
+def rule_labels(rules: list[dict]) -> list[str]:
+    """Every distinct label format_rules puts in the prompt, in prompt order."""
+    return list(dict.fromkeys(rule_label(r) for r in rules))
+
+
 def format_rules(rules: list[dict]) -> str:
     """One block per chunk, labelled so the LLM can cite it:
         [13.1 p.56]
@@ -135,9 +154,45 @@ def format_rules(rules: list[dict]) -> str:
         consecutive = prev_index is not None and r.get("chunk_index") == prev_index + 1
         if r["section"] == prev_section and consecutive:
             body = strip_overlap(prev_body, body)
-        blocks.append(f"[{r['section']} {r['pages']}]\n{body.strip()}")
+        blocks.append(f"[{rule_label(r)}]\n{body.strip()}")
         prev_section, prev_index, prev_body = r["section"], r.get("chunk_index"), body
     return "\n\n".join(blocks)
+
+
+CITATION = re.compile(r"^\s*(\S+)\s+p\.?\s*(\d+)(?:\s*[–-]\s*(\d+))?\s*$")
+
+
+def covered_pages(rules_sent: list[dict]) -> dict[str, set[int]]:
+    """{section: every page covered by the chunks sent for that section}. A chunk with
+    page_start 23 and page_end 24 covers {23, 24}."""
+    pages: dict[str, set[int]] = {}
+    for r in rules_sent:
+        pages.setdefault(r["section"], set()).update(range(r["page_start"], r["page_end"] + 1))
+    return pages
+
+
+def invalid_citations(requirements: list[dict], rules_sent: list[dict]) -> list[str]:
+    """Citations that don't point at rule text the model was actually sent, one line each
+    saying why. Checked against pages sent, not pages that exist: a citation to a section
+    left out of the prompt came from the model's training data, not from the text shown."""
+    pages = covered_pages(rules_sent)
+    bad = []
+    for r in requirements:
+        citation = r["citation"]
+        m = CITATION.match(citation)
+        if not m:
+            bad.append(f"{citation!r}: not in the form '<section> p.<page>'")
+            continue
+        section, start = m.group(1), int(m.group(2))
+        end = int(m.group(3)) if m.group(3) else start
+        if section not in pages:
+            bad.append(f"{citation!r}: section {section} was not in the rule text sent")
+            continue
+        missing = [p for p in range(start, end + 1) if p not in pages[section]]
+        if missing:
+            bad.append(f"{citation!r}: page {', '.join(map(str, missing))} of {section} "
+                       "was not in the rule text sent")
+    return bad
 
 
 def assess(state) -> dict:
@@ -145,6 +200,7 @@ def assess(state) -> dict:
     case file. The verdict always comes from code, and so does the recommendation unless
     the verdict is unverified; then the model is told the decision and only explains it."""
     checks = run_checks(state["reason_code"], state["evidence"])
+    rules_sent = select_rules(state["rules"], state["evidence"])
     verdict = compute_verdict(checks)
 
     if verdict in DECIDED:
@@ -188,11 +244,16 @@ Rules:
 </evidence>
 
 <rules>
-{format_rules(select_rules(state['rules'], state['evidence']))}
+{format_rules(rules_sent)}
 </rules>"""
 
-    draft = _assessor.invoke(prompt)
-    requirements, gaps = finish_requirements([r.model_dump() for r in draft.requirements])
+    Draft = make_draft_model(rule_labels(rules_sent))
+    draft = _llm.with_structured_output(Draft).invoke(prompt)
+    # Schema prevents, verifier detects, screen warns: the enum isn't guaranteed by every
+    # provider, so check every citation anyway. Keep a failing requirement, but flag it
+    drafted = [{**r.model_dump(), "citation_valid": not invalid_citations([r.model_dump()], rules_sent)}
+               for r in draft.requirements]
+    requirements, gaps = finish_requirements(drafted)
     # A plain dict, not the Pydantic object: state is checkpointed
     return {"case_file": {
         **draft.model_dump(),
@@ -203,6 +264,7 @@ Rules:
         "decided_by": "policy" if verdict in DECIDED else "model",
         "verdict": verdict,
         "checks": checks,
+        "citation_errors": invalid_citations(requirements, rules_sent),
     }}
 
 
@@ -225,3 +287,21 @@ if __name__ == "__main__":
     finished, gaps = finish_requirements(reqs)
     print("finish_requirements statuses:", [r["status"] for r in finished])   # merchant_side, not_met, met
     print("finish_requirements gaps:", gaps)                                   # only the cardholder one
+
+    # Two 10.4 chunks covering p.23 and p.23-24; nothing else was sent
+    rules_sent = [{"section": "10.4", "page_start": 23, "page_end": 23},
+                  {"section": "10.4", "page_start": 23, "page_end": 24}]
+    print("\ncovered_pages:", covered_pages(rules_sent))
+    citation_cases = [
+        ("10.4 p.23", True),
+        ("10.4 p.23–24", True),          # en dash
+        ("10.4 p.23-24", True),          # hyphen
+        ("10.4 p.25", False),            # page not sent
+        ("13.1 p.55", False),            # section not sent
+        ("CE3.0 p.80", False),           # CE3.0 dropped from the prompt
+        ("see rulebook", False),         # unparseable
+    ]
+    for citation, want in citation_cases:
+        bad = invalid_citations([{"citation": citation}], rules_sent)
+        got = not bad
+        print(f"{'ok  ' if got == want else 'FAIL'} {citation!r:<16} {'valid' if got else 'invalid: ' + bad[0]}")

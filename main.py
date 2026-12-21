@@ -440,7 +440,9 @@ def print_case_file(case: dict | None):
 
     print("Requirements:")
     for r in case["requirements"]:
-        lines = textwrap.wrap(f"{r['requirement']} ({r['citation']})", width=60)
+        # citation_valid is False only when the verifier failed it; older case files lack it
+        flag = "  ⚠ CITATION NOT IN RULES SENT" if r.get("citation_valid") is False else ""
+        lines = textwrap.wrap(f"{r['requirement']} ({r['citation']}){flag}", width=60)
         who = r.get("provided_by", "")             # older case files lack it
         print(f"  {'[' + r['status'] + ']':<18}{lines[0]:<62}{who}".rstrip())
         for line in lines[1:]:
