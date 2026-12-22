@@ -20,7 +20,11 @@ classify_runnable = RunnableLambda(classify)
 import os
 
 RUNS = int(os.environ.get("EVAL_RUNS", "3"))
-RUN_NAME = f"ci-{os.environ['GITHUB_SHA'][:7]}" if "GITHUB_SHA" in os.environ else "local"
+RUN_NAME = os.environ.get("RUN_NAME") or (
+    f"ci-{os.environ['GITHUB_SHA'][:7]}" if "GITHUB_SHA" in os.environ else "local")
+# Optional, comma-separated item ids to leave out, e.g. to fit a provider's daily request
+# cap. A run with skipped items is partial: it's labelled so, and it isn't the full gate
+SKIP = {s for s in os.environ.get("EVAL_SKIP", "").split(",") if s}
 
 # Minimum acceptable value for each run-level score (names match run_metrics).
 THRESHOLDS = {
@@ -32,11 +36,17 @@ passes = defaultdict(int)
 totals = []
 langfuse = get_client()
 dataset = langfuse.get_dataset(DATASET)
+if SKIP:
+    unknown = SKIP - {i.id for i in dataset.items}
+    if unknown:
+        sys.exit(f"EVAL_SKIP names items not in {DATASET}: {sorted(unknown)}")
+    dataset.items[:] = [i for i in dataset.items if i.id not in SKIP]
+    print(f"PARTIAL RUN: {len(dataset.items)} items, skipping {sorted(SKIP)}")
 
 
 def task(*, item, **kwargs):
     # Running classify as a runnable passes this config down to the
-    # classifier.invoke() call inside it, so the LLM call shows up under
+    # LLM call inside it (invoke_with_fallback), so the LLM call shows up under
     # this item's experiment trace. The usage handler tallies the tokens
     # of every LLM call made during this item.
     usage = UsageMetadataCallbackHandler()
@@ -163,6 +173,8 @@ for i in range(1, RUNS + 1):
             print(f"{r.item.id}: expected {expected}, got {got}")
             print(f"   {r.output['rationale']}")
 
+    # run_experiment drops items whose task raised: say how many were actually scored
+    print(f"scored {len(result.item_results)} of {len(dataset.items)} items")
     totals.append(correct / len(result.item_results) if result.item_results else 0)
 
 print("\nACCURACY PER RUN")

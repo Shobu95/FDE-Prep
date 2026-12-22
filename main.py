@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
 from langchain_core.runnables import RunnableConfig
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
@@ -37,6 +36,7 @@ from rules import cite, get_rules
 from assess import assess, summarize_evidence
 from redact import redact, contains_card
 from audit import AUDIT_DB, record
+from llm import FALLBACK_MODEL, FALLBACK_NEEDS_FOUR_EYES, invoke_with_fallback
 from langfuse import get_client
 from langfuse.langchain import CallbackHandler
 
@@ -62,6 +62,7 @@ class DisputeState(TypedDict):
     reason_code: str
     confidence: float
     rationale: str
+    classify_model: str      # which LLM classified: the primary, or the fallback
     # Set by supervisor_review: one entry per review, {"decision": ..., "actor": ...}.
     # operator.add appends each node's return instead of overwriting the key
     reviews: Annotated[list[dict], operator.add]
@@ -107,12 +108,11 @@ class Classification(BaseModel):
         description="The Visa reason code that best fits the complaint"
     )
 
-    confidence: float = Field(description="Confidence from 0.0 to 1.0")
+    # Bounds, not just a description: they go into the schema the model sees, and an answer
+    # on another scale (the OpenRouter fallback said 95.0) fails validation instead of passing
+    confidence: float = Field(ge=0.0, le=1.0, description="Confidence from 0.0 to 1.0")
 
 
-# Created once at import time and reused by every classify call
-llm = ChatGroq(model="openai/gpt-oss-120b", temperature=0)
-classifier = llm.with_structured_output(Classification)
 
 
 def build_classify_prompt(complaint: str) -> str:
@@ -154,8 +154,9 @@ def intake(state: DisputeState) -> dict:
 
 def classify(state: DisputeState) -> dict:
     """Ask the LLM for a reason code, confidence, and rationale."""
-    classification = classifier.invoke(build_classify_prompt(state["raw_complaint"]))
+    classification, model = invoke_with_fallback(Classification, build_classify_prompt(state["raw_complaint"]))
     return {
+        "classify_model": model,
         "reason_code": classification.reason_code,
         "confidence": classification.confidence,
         "rationale": classification.rationale,
@@ -245,6 +246,7 @@ def supervisor_review(state: DisputeState) -> dict:
         "dispute_id": state["dispute_id"],
         "reason_code": state["reason_code"],
         "rationale": state["rationale"],
+        "classify_model": state.get("classify_model"),
         "sources": cite(state["rules"]),
         "evidence": summarize_evidence(state["evidence"]),
         "case_file": state["case_file"],
@@ -279,9 +281,20 @@ def review_error(review, reviewed: set[str]) -> str | None:
 FOUR_EYES_THRESHOLD = 500.0   # disputes of this amount or more need two approvals
 
 
+def fallback_parts(classify_model: str | None, case_file: dict | None) -> list[str]:
+    """Which parts of a dispute the fallback model wrote. Takes the two fields, not the
+    state, so route_after_review (state) and show (interrupt payload) answer it the same way."""
+    parts = []
+    if classify_model == FALLBACK_MODEL:
+        parts.append("classification")
+    if (case_file or {}).get("model") == FALLBACK_MODEL:
+        parts.append("case file")
+    return parts
+
+
 def route_after_review(state: DisputeState) -> str:
-    """One reject closes the dispute; approve + reject escalates; high-value disputes go
-    back for a second, different reviewer before filing."""
+    """One reject closes the dispute; approve + reject escalates; high-value disputes, and
+    any the fallback model wrote, go back for a second, different reviewer before filing."""
     reviews = state["reviews"]
     decisions = {r["decision"] for r in reviews}
     # Evidence that failed to load has no transaction: amount None counts as high-value
@@ -290,7 +303,12 @@ def route_after_review(state: DisputeState) -> str:
         return "escalate"
     if "reject" in decisions:
         return "reject"
-    if (amount is None or amount >= FOUR_EYES_THRESHOLD) and len(reviews) < 2:
+    high_value = amount is None or amount >= FOUR_EYES_THRESHOLD
+    # Fallback output gets a second pair of eyes whatever the amount, while the fallback
+    # sits in the middle band (see the bands in llm.py)
+    by_fallback = FALLBACK_NEEDS_FOUR_EYES and bool(
+        fallback_parts(state.get("classify_model"), state.get("case_file")))
+    if (high_value or by_fallback) and len(reviews) < 2:
         return "supervisor_review"
     return "file_dispute"
 
@@ -400,7 +418,11 @@ SEED_NOW = "2026-11-01T00:00:00+00:00"
 
 def submit_dispute(graph, complaint: str, transaction_id: str | None, config: dict, **extra) -> dict:
     """The single way a new complaint enters the graph: redacted before the first checkpoint,
-    trace or prompt sees it. (review resumes with Command and carries no complaint text.)"""
+    trace or prompt sees it. (review resumes with Command and carries no complaint text.)
+    An empty or whitespace-only complaint is refused here, before invoke: there's nothing to
+    classify, so nothing should be checkpointed, traced or sent to a model."""
+    if not complaint or not complaint.strip():
+        raise ValueError("Empty complaint: nothing to classify, so nothing was stored or sent")
     return graph.invoke(
         {"raw_complaint": redact(complaint), "transaction_id": transaction_id, **extra},
         config,
@@ -410,8 +432,12 @@ def submit_dispute(graph, complaint: str, transaction_id: str | None, config: di
 def try_one(graph, transaction_id: str, complaint: str):
     """Run one complaint about a mock-bank transaction through the graph."""
     dispute_id = str(uuid.uuid4())
-    result = submit_dispute(graph, complaint, transaction_id, run_config(dispute_id, "dispute-try"),
-                            dispute_id=dispute_id, received_at=SEED_NOW)
+    try:
+        result = submit_dispute(graph, complaint, transaction_id, run_config(dispute_id, "dispute-try"),
+                                dispute_id=dispute_id, received_at=SEED_NOW)
+    except ValueError as e:
+        print(f"Refused: {e}")
+        return
     print(f"Dispute ID: {dispute_id}")
     print(f"Reason code: {result['reason_code']} (confidence {result['confidence']})")
     print(f"Status: {result.get('status', 'awaiting_review')}")
@@ -521,6 +547,7 @@ def print_case_file(case: dict | None):
     print(f"Recommendation: {case['recommendation']}  (set by {source}: verdict is {case['verdict']})")
 
     print(f"Summary: {case['summary']}")
+    print(f"Case file written by: {case.get('model') or '(not recorded)'}")
 
     print("Requirements:")
     for r in case["requirements"]:
@@ -546,9 +573,17 @@ def show(graph, dispute_id):
         print(f"{dispute_id} is not awaiting review (status: {state.values.get('status')})")
         return
     payload = state.tasks[0].interrupts[0].value
+    # From the payload only, so both reviewers see the same banner and the review stays blind
+    parts = fallback_parts(payload.get("classify_model"), payload.get("case_file"))
+    if parts:
+        rule = "This dispute needs two approvals." if FALLBACK_NEEDS_FOUR_EYES else ""
+        print(f"⚠ FALLBACK MODEL: the {' and '.join(parts)} were written by {FALLBACK_MODEL}, "
+              f"not the primary. {rule}".rstrip() + "\n")
     print(f"Dispute ID: {payload['dispute_id']}")
     print(f"Reason code: {payload['reason_code']}")
     print(f"Rationale: {payload['rationale']}")
+    # .get: disputes paused before the fallback existed don't record a model
+    print(f"Classified by: {payload.get('classify_model') or '(not recorded)'}")
     print()
     print_case_file(payload.get("case_file"))
     print()

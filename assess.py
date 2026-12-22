@@ -2,13 +2,13 @@ import re
 from typing import Literal
 
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
 from pydantic import Field, create_model
 
 from checks import run_checks
+from llm import invoke_with_fallback
 from rules import search_rules
 
-load_dotenv()   # _llm below is built at import time and needs GROQ_API_KEY
+load_dotenv()
 
 
 def make_draft_model(labels: list[str]):
@@ -130,8 +130,6 @@ def summarize_evidence(evidence: dict) -> list[str]:
     ]
 
 
-# The schema changes per dispute, so with_structured_output is applied per call in assess
-_llm = ChatGroq(model="openai/gpt-oss-120b", temperature=0)
 
 
 CE3_QUERY = "What data must the merchant provide to qualify for Compelling Evidence 3.0?"
@@ -277,7 +275,8 @@ Rules:
 </rules>"""
 
     Draft = make_draft_model(rule_labels(rules_sent))
-    draft = _llm.with_structured_output(Draft).invoke(prompt)
+    # The schema changes per dispute (the citation enum), so it's passed per call
+    draft, model = invoke_with_fallback(Draft, prompt)
     # Schema prevents, verifier detects, screen warns: the enum isn't guaranteed by every
     # provider, so check every citation anyway. Keep a failing requirement, but flag it
     drafted = [{**r.model_dump(), "citation_valid": not invalid_citations([r.model_dump()], rules_sent)}
@@ -291,6 +290,7 @@ Rules:
     # A plain dict, not the Pydantic object: state is checkpointed
     return {"case_file": {
         **draft.model_dump(),
+        "model": model,                        # which LLM drafted this: primary or fallback
         "summary": summary,                    # model's description + code's conclusion
         "model_summary": draft.summary,        # the model's part alone
         "requirements": requirements,          # merchant evidence relabelled merchant_side
