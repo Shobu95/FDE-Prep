@@ -18,7 +18,8 @@ def run_checks(reason_code: str, evidence: dict) -> list[dict]:
     if reason_code == "10.4":
         if t["channel"] == "in_person":
             checks.append({"check": "channel", "result": "contradicts",
-                           "detail": "Claim is card-absent fraud, but the transaction was in person"})
+                           "detail": "Claim is card-absent fraud, but the transaction was in person, "
+                                     "which contradicts the claim"})
         if h["ce3_eligible"]:
             checks.append({"check": "ce3", "result": "weakens",
                            "detail": f"{len(h['prior_undisputed'])} prior undisputed purchases at this merchant "
@@ -27,8 +28,11 @@ def run_checks(reason_code: str, evidence: dict) -> list[dict]:
     if reason_code == "12.6":
         duplicates = h["possible_duplicates"]
         if duplicates:
+            n = len(duplicates)
+            times = "twice" if n == 1 else f"{n + 1} times"
             checks.append({"check": "duplicate", "result": "supports",
-                           "detail": f"{len(duplicates)} charge(s) for the same amount within 10 minutes"})
+                           "detail": f"{n} matching charge{'s' if n > 1 else ''} within 10 minutes: "
+                                     f"the card was charged {times} for one purchase"})
         else:
             # Absence isn't a contradiction: 12.6 also covers paying by other means (cash,
             # another card), which this card's history can't show
@@ -40,12 +44,16 @@ def run_checks(reason_code: str, evidence: dict) -> list[dict]:
         not_received = m["by_reason_code"].get("13.1", 0)
         if not_received >= MERCHANT_PATTERN_MIN:
             checks.append({"check": "merchant_pattern", "result": "supports",
-                           "detail": f"Merchant has {not_received} non-delivery (13.1) disputes in the window"})
+                           # Counts disputes, not distinct cardholders: the stat can't say how many people
+                           "detail": f"{not_received} non-delivery (13.1) disputes against this merchant in the "
+                                     f"{m['window_days']} days before this one, which supports the claim "
+                                     "that the goods never arrived"})
 
     # Applies to every code
     if p["count_last_365_days"] >= SERIAL_DISPUTER_MIN:
         checks.append({"check": "serial_disputer", "result": "weakens",
-                       "detail": f"Cardholder opened {p['count_last_365_days']} disputes in the last 365 days"})
+                       "detail": f"Cardholder opened {p['count_last_365_days']} disputes in the last 365 days, "
+                                 "which calls for a closer look at this claim"})
 
     return checks
 
@@ -55,7 +63,7 @@ def fake_evidence(**overrides):
         "transaction": {"channel": "online", "fully_refunded": False},
         "history": {"possible_duplicates": [], "prior_undisputed": [], "ce3_eligible": False},
         "prior_disputes": {"count_last_365_days": 0},
-        "merchant_stats": {"by_reason_code": {}},
+        "merchant_stats": {"by_reason_code": {}, "window_days": 30},
     }
     for section, fields in overrides.items():
         ev[section].update(fields)

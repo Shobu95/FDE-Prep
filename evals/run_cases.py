@@ -64,9 +64,10 @@ def recommendation_ok(*, output, expected_output, **kwargs):
 
 
 def model_agrees(*, output, **kwargs):
-    # Not pass/fail, just a measurement: on decided cases, did the model echo the decision
-    # it was told? Not scored where the model decides (unverified): there its answer is the
-    # final one, so it would always agree and inflate the rate.
+    # Not pass/fail, just a measurement. Settled verdicts: did the model echo the decision it
+    # was told? Unverified: the model isn't told, so this is whether its own pick matches
+    # UNVERIFIED_POLICY. decided_by is "policy" on every new case file; older ones said
+    # "model" for unverified, where the model's answer was final and always agreed.
     if output["decided_by"] != "policy":
         return []
     agrees = output["model_recommendation"] == output["recommendation"]

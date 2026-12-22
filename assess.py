@@ -30,9 +30,8 @@ def make_draft_model(labels: list[str]):
     return create_model(
         "CaseDraft",
         summary=(str, Field(description=(
-            "2-3 sentences for the issuer's supervisor: what is claimed, what the bank's records show, "
-            "and what that means for filing. Never address or instruct the merchant. "
-            "Do not list missing evidence: that comes from the requirements."))),
+            "2-3 sentences: what the cardholder claims and what the bank's records show. "
+            "Do NOT state a recommendation or a reason for one. That line is added separately."))),
         requirements=(list[Requirement], ...),
         recommendation=(Literal["file", "do_not_file", "request_more_info"], ...),
     )
@@ -65,6 +64,35 @@ DECIDED = {
     "weakened": "request_more_info",
     "supported": "file",
 }
+
+
+# When the bank's records settle nothing, the recommendation follows from the reason code:
+# the model chose these consistently, because they are rules, not judgments of a complaint
+UNVERIFIED_POLICY = {
+    "10.4": ("file", "the cardholder declares the purchase unauthorized, "
+                     "and the bank's records don't contradict it"),
+    "12.6": ("request_more_info", "no second charge is on the card, so proof of the other "
+                                  "payment is needed from the cardholder"),
+    "13.1": ("file", "the cardholder states the purchase never arrived, "
+                     "and the bank's records don't contradict it"),
+    "13.3": ("request_more_info", "the claim is about the goods themselves, which the bank's records "
+                                  "can't show: the cardholder needs to describe the problem and any "
+                                  "attempt to return the goods or resolve it with the merchant"),
+}
+
+
+def decide(checks: list[dict], verdict: str, reason_code: str) -> tuple[str, str]:
+    """(recommendation, decisive finding). Code decides every case: a settled verdict by
+    DECIDED and the check that set it (the first one whose result maps to the verdict;
+    compute_verdict picked the most severe, so any of them did), unverified by reason code."""
+    unavailable = next((c for c in checks if c["result"] == "unavailable"), None)
+    if unavailable:
+        # The records weren't read, so "they don't contradict it" would be false
+        return "request_more_info", f"bank records unavailable ({unavailable['detail']})"
+    if verdict in DECIDED:
+        decisive = next(c for c in checks if RESULT_TO_VERDICT.get(c["result"]) == verdict)
+        return DECIDED[verdict], decisive["detail"]
+    return UNVERIFIED_POLICY[reason_code]
 
 
 def finish_requirements(requirements: list[dict]) -> tuple[list[dict], list[str]]:
@@ -207,12 +235,13 @@ def assess(state) -> dict:
         # Tell the model the decision instead of asking: a summary written by a model that
         # thinks it decides can argue against the recommendation shown next to it
         decision = (f"The verdict is {verdict} and the recommendation is {DECIDED[verdict]}. "
-                    "These are decided. Explain them for the supervisor; do not argue against them. "
-                    f"Set recommendation to {DECIDED[verdict]}.")
+                    f"These are decided. Set recommendation to {DECIDED[verdict]}.")
     else:
+        # Policy decides this too, but the model isn't told: its own pick is measured
+        # against UNVERIFIED_POLICY (model_agrees), so drift in either shows up
         decision = (f"The verdict is {verdict}: the bank's records neither support nor contradict "
                     "the claim. Recommend file, do_not_file or request_more_info from the complaint "
-                    "and the evidence, and explain why.")
+                    "and the evidence.")
 
     prompt = f"""You are a chargeback analyst at a card-issuing bank, preparing a case file for a supervisor.
 
@@ -254,14 +283,21 @@ Rules:
     drafted = [{**r.model_dump(), "citation_valid": not invalid_citations([r.model_dump()], rules_sent)}
                for r in draft.requirements]
     requirements, gaps = finish_requirements(drafted)
+    recommendation, finding = decide(checks, verdict, state["reason_code"])
+    # The model's summary only describes; code writes the conclusion. Prompt rules didn't stop
+    # summaries saying "the merchant hasn't provided X, so file", so the model no longer
+    # writes that sentence at all. A label, not "because": every finding reads right after it
+    summary = f"{draft.summary.strip()} Recommendation: {recommendation}. Decisive finding: {finding}"
     # A plain dict, not the Pydantic object: state is checkpointed
     return {"case_file": {
         **draft.model_dump(),
+        "summary": summary,                    # model's description + code's conclusion
+        "model_summary": draft.summary,        # the model's part alone
         "requirements": requirements,          # merchant evidence relabelled merchant_side
         "gaps": gaps,                          # derived in code, not written by the model
-        "recommendation": DECIDED.get(verdict, draft.recommendation),
+        "recommendation": recommendation,
         "model_recommendation": draft.recommendation,   # kept to measure agreement
-        "decided_by": "policy" if verdict in DECIDED else "model",
+        "decided_by": "policy",                # always, since UNVERIFIED_POLICY; kept for old case files
         "verdict": verdict,
         "checks": checks,
         "citation_errors": invalid_citations(requirements, rules_sent),
@@ -278,6 +314,9 @@ if __name__ == "__main__":
     print("compute_verdict([supports, contradicts]):", compute_verdict([supports, contradicts]))
     print("DECIDED covers every verdict but unverified:",
           set(VERDICT_ORDER) - set(DECIDED) == {"unverified"})
+    from main import Classification   # every code that reaches assess has a policy
+    codes = set(Classification.model_fields["reason_code"].annotation.__args__) - {"OTHER"}
+    print("UNVERIFIED_POLICY covers every code but OTHER:", set(UNVERIFIED_POLICY) == codes)
 
     reqs = [
         {"requirement": "Proof of delivery", "citation": "x", "provided_by": "merchant", "status": "not_met"},
