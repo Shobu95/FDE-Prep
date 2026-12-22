@@ -5,6 +5,7 @@ import os
 
 import groq
 from dotenv import load_dotenv
+from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
 
@@ -29,9 +30,14 @@ FALLBACK_ACCURACY_FLOOR = 0.80
 # Until the fallback is measured, it's treated as the middle band: flag + four-eyes
 FALLBACK_NEEDS_FOUR_EYES = True
 
+# Client-side throttle, to stop 429s at the source: Groq allows 8,000 tokens a minute, and
+# even sequential calls arrived faster than that. ~9 requests a minute ≈ 7,500 tokens of
+# classify calls. One limiter per process, shared by every primary call (classify and
+# assess, all threads), so a dispute's assess call can wait up to ~7s behind its classify
+limiter = InMemoryRateLimiter(requests_per_second=0.15)
 # max_retries=0: with_retry below owns retrying. The Groq SDK's own default (2) would
 # turn 3 attempts into 9 requests before falling back
-primary = ChatGroq(model=PRIMARY_MODEL, temperature=0, max_retries=0)
+primary = ChatGroq(model=PRIMARY_MODEL, temperature=0, max_retries=0, rate_limiter=limiter)
 fallback = ChatOpenAI(model=FALLBACK_MODEL, base_url="https://openrouter.ai/api/v1",
                       api_key=os.environ["OPENROUTER_API_KEY"], temperature=0)
 
@@ -43,7 +49,12 @@ TRANSIENT = (groq.RateLimitError, groq.APITimeoutError,
 
 
 def invoke_with_fallback(schema, prompt) -> tuple[object, str]:
-    """(structured answer, model that wrote it)."""
+    """(structured answer, model that wrote it).
+    FORCE_FALLBACK=1: always the fallback (to evaluate it).
+    NO_FALLBACK=1: never the fallback; a primary failure raises (the eval sets this, so every
+    item measures the primary, and an outage shows up as an error, not a different model)."""
+    if os.environ.get("FORCE_FALLBACK") and os.environ.get("NO_FALLBACK"):
+        raise RuntimeError("FORCE_FALLBACK and NO_FALLBACK are both set")
     if os.environ.get("FORCE_FALLBACK"):
         return fallback.with_structured_output(schema).invoke(prompt), FALLBACK_MODEL
     try:
@@ -51,6 +62,8 @@ def invoke_with_fallback(schema, prompt) -> tuple[object, str]:
             retry_if_exception_type=TRANSIENT, stop_after_attempt=3, wait_exponential_jitter=True)
         return chain.invoke(prompt), PRIMARY_MODEL
     except TRANSIENT as e:
+        if os.environ.get("NO_FALLBACK"):
+            raise
         log.warning("%s failed after 3 attempts (%s: %s); falling back to %s",
                     PRIMARY_MODEL, type(e).__name__, e, FALLBACK_MODEL)
         return fallback.with_structured_output(schema).invoke(prompt), FALLBACK_MODEL
