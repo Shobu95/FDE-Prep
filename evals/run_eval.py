@@ -34,6 +34,7 @@ THRESHOLDS = {
 
 passes = defaultdict(int)
 totals = []
+short_runs = []      # (run, scored, expected) for runs that lost items to errors
 langfuse = get_client()
 dataset = langfuse.get_dataset(DATASET)
 if SKIP:
@@ -175,6 +176,8 @@ for i in range(1, RUNS + 1):
 
     # run_experiment drops items whose task raised: say how many were actually scored
     print(f"scored {len(result.item_results)} of {len(dataset.items)} items")
+    if len(result.item_results) < len(dataset.items):
+        short_runs.append((i, len(result.item_results), len(dataset.items)))
     totals.append(correct / len(result.item_results) if result.item_results else 0)
 
 print("\nACCURACY PER RUN")
@@ -189,6 +192,17 @@ for item_id, n in sorted(passes.items(), key=lambda kv: (kv[1], kv[0])):
 
 print_matrix(matrix)
 langfuse.flush()    # send traces before a possible non-zero exit
+
+
+# Exit 2, not 1: the gate didn't fail, it couldn't be measured. Items whose task raised
+# (with NO_FALLBACK, a primary outage or quota) are missing, so the scores describe a
+# different set than the gate is for. Checked before the gate so it can't print PASSED
+if short_runs:
+    print("\nINFRASTRUCTURE FAILURE: items errored, so the gate wasn't measured")
+    for run, scored, expected in short_runs:
+        print(f"  run {run}: scored {scored} of {expected} items")
+    print("  (each failed item's error is printed above, as 'Item N failed: ...')")
+    sys.exit(2)
 
 
 def pooled_precision(code):

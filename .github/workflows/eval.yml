@@ -47,5 +47,5 @@ jobs:
           LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
           LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
           LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
-          EVAL_RUNS: "1"
+          EVAL_RUNS: "3"
           NO_FALLBACK: "1"   # every item must measure the primary: a 429 is an error, not Nemotron
