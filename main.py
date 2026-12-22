@@ -15,12 +15,14 @@ import asyncio
 import concurrent.futures
 import contextvars
 import json
+import logging
+import operator
 import sys
 import textwrap
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
@@ -34,12 +36,14 @@ from pydantic import BaseModel, Field
 from rules import cite, get_rules
 from assess import assess, summarize_evidence
 from redact import redact, contains_card
+from audit import AUDIT_DB, record
 from langfuse import get_client
 from langfuse.langchain import CallbackHandler
 
 load_dotenv()
 
 CHECKPOINT_DB = "checkpoints.db"
+log = logging.getLogger(__name__)
 
 langfuse_handler = CallbackHandler()
 
@@ -58,8 +62,9 @@ class DisputeState(TypedDict):
     reason_code: str
     confidence: float
     rationale: str
-    # Set by supervisor_review
-    supervisor_decision: str
+    # Set by supervisor_review: one entry per review, {"decision": ..., "actor": ...}.
+    # operator.add appends each node's return instead of overwriting the key
+    reviews: Annotated[list[dict], operator.add]
     # Set by the terminal node (file_dispute / reject / manual_review)
     status: str
     rules: list[dict]
@@ -232,23 +237,62 @@ def route_after_classify(state: DisputeState) -> str:
 
 
 def supervisor_review(state: DisputeState) -> dict:
-    """Pause the graph until a supervisor resumes it with 'approve' or 'reject'."""
-    decision = interrupt({
+    """Pause the graph until a supervisor resumes it with {"decision": "approve" | "reject",
+    "actor": <name>}. Runs once per review round."""
+    # Blind: the payload never includes earlier reviews, so a second reviewer sees exactly
+    # the screen the first one did
+    payload = {
         "dispute_id": state["dispute_id"],
         "reason_code": state["reason_code"],
         "rationale": state["rationale"],
         "sources": cite(state["rules"]),
         "evidence": summarize_evidence(state["evidence"]),
         "case_file": state["case_file"],
-    })
-    return {"supervisor_decision": decision}
+    }
+    reviewed = {r["actor"] for r in state.get("reviews", [])}
+    while True:
+        review = interrupt(payload)
+        error = review_error(review, reviewed)
+        if error is None:
+            return {"reviews": [review]}
+        # Ask again instead of raising. A raise leaves the bad resume value in the checkpoint
+        # and LangGraph replays it on every later resume, so the dispute freezes. Each
+        # interrupt() in this loop takes the next resume value, so a bad one is used once.
+        # Same payload, unchanged: the next reviewer's screen (and its audit hash) must not
+        # show that anything happened. The CLI reports the refusal; this logs it for any
+        # caller that bypassed the CLI
+        log.warning("%s: %s", state["dispute_id"], error)
+
+
+def review_error(review, reviewed: set[str]) -> str | None:
+    """Why a resume value can't be accepted as a review, or None. The CLI checks the same
+    things first; this catches a caller that resumed without it."""
+    if not isinstance(review, dict) or review.get("decision") not in ("approve", "reject") \
+            or not str(review.get("actor", "")).strip():
+        return "Review refused: it must be {'decision': 'approve' or 'reject', 'actor': <name>}"
+    if review["actor"] in reviewed:
+        return ("Review refused: that reviewer has already reviewed this dispute. "
+                "The next review must be by a different person.")
+    return None
+
+
+FOUR_EYES_THRESHOLD = 500.0   # disputes of this amount or more need two approvals
 
 
 def route_after_review(state: DisputeState) -> str:
-    """Approved disputes get filed; rejected ones are closed."""
-    if state["supervisor_decision"] == "approve":
-        return "file_dispute"
-    return "reject"
+    """One reject closes the dispute; approve + reject escalates; high-value disputes go
+    back for a second, different reviewer before filing."""
+    reviews = state["reviews"]
+    decisions = {r["decision"] for r in reviews}
+    # Evidence that failed to load has no transaction: amount None counts as high-value
+    amount = (state.get("evidence", {}).get("transaction") or {}).get("amount")
+    if "approve" in decisions and "reject" in decisions:
+        return "escalate"
+    if "reject" in decisions:
+        return "reject"
+    if (amount is None or amount >= FOUR_EYES_THRESHOLD) and len(reviews) < 2:
+        return "supervisor_review"
+    return "file_dispute"
 
 
 def file_dispute(state: DisputeState) -> dict:
@@ -259,6 +303,11 @@ def file_dispute(state: DisputeState) -> dict:
 def reject(state: DisputeState) -> dict:
     """Terminal: supervisor rejected (placeholder for logging / notifying the cardholder)."""
     return {"status": "rejected"}
+
+
+def escalate(state: DisputeState) -> dict:
+    """Terminal: reviewers disagreed (placeholder for a senior reviewer's queue)."""
+    return {"status": "escalated"}
 
 
 def manual_review(state: DisputeState) -> dict:
@@ -280,6 +329,7 @@ def build_graph() -> StateGraph:
     builder.add_node("file_dispute", file_dispute)
     builder.add_node("reject", reject)
     builder.add_node("manual_review", manual_review)
+    builder.add_node("escalate", escalate)
     builder.add_node("retrieve_rules", retrieve_rules)
     builder.add_node("gather_evidence", gather_evidence)
     builder.add_node("assess", assess)
@@ -290,10 +340,13 @@ def build_graph() -> StateGraph:
     builder.add_edge("retrieve_rules", "gather_evidence")
     builder.add_edge("gather_evidence", "assess")
     builder.add_edge("assess", "supervisor_review")
-    builder.add_conditional_edges("supervisor_review", route_after_review)
+    # Including itself: that loop is the second review round
+    builder.add_conditional_edges("supervisor_review", route_after_review,
+                                  ["supervisor_review", "file_dispute", "reject", "escalate"])
     builder.add_edge("file_dispute", END)
     builder.add_edge("reject", END)
     builder.add_edge("manual_review", END)
+    builder.add_edge("escalate", END)
 
     return builder
 
@@ -402,10 +455,14 @@ def inspect(graph, dispute_id):
         print(f"Snapshot: {snapshot.next}, Values: {snapshot.values}")
 
 
-def review(graph, dispute_id, decision):
-    """Resume a dispute paused at supervisor_review with the supervisor's decision."""
+def review(graph, dispute_id, decision, actor):
+    """Record the supervisor's decision in the audit log, then resume the dispute paused
+    at supervisor_review with it."""
     if decision not in ("approve", "reject"):
         print(f"Invalid decision: {decision}. Must be 'approve' or 'reject'.")
+        return
+    if not actor.strip():
+        print("A reviewer is required: --as <name>")
         return
 
     config = run_config(dispute_id, "dispute-review")
@@ -416,9 +473,36 @@ def review(graph, dispute_id, decision):
     if state.next != ("supervisor_review",):
         print(f"{dispute_id} is not awaiting review (status: {state.values.get('status')})")
         return
+    # The node enforces this too (and raises); here it's a clean message instead of a trace
+    if actor in {r["actor"] for r in state.values.get("reviews", [])}:
+        print(f"Refused: {actor} has already reviewed {dispute_id}. "
+              "The second review must be by a different person.")
+        return
 
-    result = graph.invoke(Command(resume=decision), config)
-    print(f"Final status for {dispute_id}: {result.get('status', 'unknown')}")
+    resume_and_record(graph, config, dispute_id, decision, actor, state)
+
+
+def resume_and_record(graph, config, dispute_id, decision, actor, state):
+    """Record the review, resume the graph with it, and void the record if the node refused
+    it (possible when the state changed after the checks above, e.g. two reviews at once)."""
+    # Recorded before resuming: if the resume fails, the log still shows the decision that
+    # was made and what it was made on. The payload is the interrupt's, i.e. what review showed
+    row = record(AUDIT_DB, dispute_id, actor, decision, state.tasks[0].interrupts[0].value)
+    before = len(state.values.get("reviews", []))
+    result = graph.invoke(Command(resume={"decision": decision, "actor": actor}), config)
+
+    after = graph.get_state(config)
+    if after.next == ("supervisor_review",) and len(after.values.get("reviews", [])) == before:
+        # The node asked again instead of accepting: append-only, so void with a new row
+        # The screen doesn't carry the reason (it stays blind), so work it out the node's way
+        reviewed = {r["actor"] for r in after.values.get("reviews", [])}
+        error = review_error({"decision": decision, "actor": actor}, reviewed) \
+            or "Review refused by supervisor_review"
+        record(AUDIT_DB, dispute_id, actor, "void", {"voids": row, "reason": error})
+        print(f"{error}\nAudit row {row} voided. {dispute_id} is still awaiting review.")
+        return
+    status = result.get("status") or f"awaiting second review ({len(result['reviews'])} of 2 so far)"
+    print(f"Status for {dispute_id}: {status}")
 
 
 def print_case_file(case: dict | None):
@@ -477,7 +561,7 @@ def show(graph, dispute_id):
         print(f"  {line}")
 
 
-USAGE = ("Usage: python main.py run | inspect <dispute_id> | review <dispute_id> <approve|reject>"
+USAGE = ("Usage: python main.py run | inspect <dispute_id> | review <dispute_id> <approve|reject> --as <name>"
          " | show <dispute_id> | try <transaction_id> \"<complaint>\"")
 
 
@@ -492,8 +576,8 @@ def main(argv):
                 run_tests(graph)
             elif command == "inspect" and len(args) == 1:
                 inspect(graph, args[0])
-            elif command == "review" and len(args) == 2:
-                review(graph, args[0], args[1])
+            elif command == "review" and len(args) == 4 and args[2] == "--as":
+                review(graph, args[0], args[1], args[3])
             elif command == "show" and len(args) == 1:
                 show(graph, args[0])
             elif command == "try" and len(args) == 2:
