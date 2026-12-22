@@ -8,6 +8,10 @@ on:
     paths: ["**.py", "requirements-eval.txt", ".github/workflows/eval.yml"]
   workflow_dispatch:
 
+env:
+  # Print as it happens, not at exit: when a job hangs, the log shows where
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   # Deterministic guardrails (redaction, intake alarm, citations, policy, four-eyes): no LLM,
   # no secrets, no quota. Runs first so a broken guardrail fails in seconds

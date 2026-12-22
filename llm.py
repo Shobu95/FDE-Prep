@@ -30,11 +30,11 @@ FALLBACK_ACCURACY_FLOOR = 0.80
 # Until the fallback is measured, it's treated as the middle band: flag + four-eyes
 FALLBACK_NEEDS_FOUR_EYES = True
 
-# Client-side throttle, to stop 429s at the source: Groq allows 8,000 tokens a minute, and
-# even sequential calls arrived faster than that. ~9 requests a minute ≈ 7,500 tokens of
-# classify calls. One limiter per process, shared by every primary call (classify and
-# assess, all threads), so a dispute's assess call can wait up to ~7s behind its classify
-limiter = InMemoryRateLimiter(requests_per_second=0.15)
+# Client-side throttle: a safety net, not the bottleneck. If the provider's limit ever drops
+# again, this caps how fast we can hit it. It was 0.15/s (~9 a minute, sized for 8,000 tokens
+# a minute), which made a 46-item eval take 5.5 minutes and every dispute wait ~7s between
+# classify and assess. One limiter per process, shared by every primary call and thread
+limiter = InMemoryRateLimiter(requests_per_second=2)
 # max_retries=0: with_retry below owns retrying. The Groq SDK's own default (2) would
 # turn 3 attempts into 9 requests before falling back
 primary = ChatGroq(model=PRIMARY_MODEL, temperature=0, max_retries=0, rate_limiter=limiter)
