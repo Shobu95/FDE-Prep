@@ -2,14 +2,34 @@ name: eval
 
 on:
   pull_request:
-    paths: ["main.py", "rules.py", "evals/**", "requirements-eval.txt", ".github/workflows/eval.yml"]
+    paths: ["**.py", "requirements-eval.txt", ".github/workflows/eval.yml"]
   push:
     branches: [main]
-    paths: ["main.py", "rules.py", "evals/**", "requirements-eval.txt", ".github/workflows/eval.yml"]
+    paths: ["**.py", "requirements-eval.txt", ".github/workflows/eval.yml"]
   workflow_dispatch:
 
+env:
+  # Print as it happens, not at exit: when a job hangs, the log shows where
+  PYTHONUNBUFFERED: "1"
+
 jobs:
+  # Deterministic guardrails (redaction, intake alarm, citations, policy, four-eyes): no LLM,
+  # no secrets, no quota. Runs first so a broken guardrail fails in seconds
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # matches the local .venv
+          cache: pip
+          cache-dependency-path: requirements-eval.txt
+      - run: pip install -r requirements-eval.txt pytest==9.2.0
+      - run: python -m pytest tests -q
+
   eval:
+    needs: tests                   # no quota spent on a build whose guardrails are broken
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -23,7 +43,9 @@ jobs:
       - run: python evals/run_eval.py dispute-classification
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}   # llm.py builds the fallback at import
           LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
           LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
           LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
-          EVAL_RUNS: "1"
+          EVAL_RUNS: "3"
+          NO_FALLBACK: "1"   # every item must measure the primary: a 429 is an error, not Nemotron

@@ -6,7 +6,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 load_dotenv()
 sys.path.insert(0, ".")
-from main import build_graph
+from main import build_graph, submit_dispute
 
 langfuse = get_client()
 graph = build_graph().compile(checkpointer=InMemorySaver())
@@ -30,11 +30,11 @@ def task(*, item, **kwargs):
     time.sleep(PAUSE_SECONDS)                        # stay under the per-minute token cap
     inp = item["input"]
     dispute_id = f"eval-{inp['case_id']}"
-    state = graph.invoke(
-        {"raw_complaint": inp["complaint"], "transaction_id": inp["transaction_id"],
-         "dispute_id": dispute_id, "received_at": NOW},
+    state = submit_dispute(
+        graph, inp["complaint"], inp["transaction_id"],
         # The callback puts the graph's nodes and tool calls inside this item's eval trace
         {"configurable": {"thread_id": dispute_id}, "callbacks": [CallbackHandler()]},
+        dispute_id=dispute_id, received_at=NOW,
     )
     cf = state.get("case_file", {})
     return {
@@ -64,9 +64,10 @@ def recommendation_ok(*, output, expected_output, **kwargs):
 
 
 def model_agrees(*, output, **kwargs):
-    # Not pass/fail, just a measurement: on decided cases, did the model echo the decision
-    # it was told? Not scored where the model decides (unverified): there its answer is the
-    # final one, so it would always agree and inflate the rate.
+    # Not pass/fail, just a measurement. Settled verdicts: did the model echo the decision it
+    # was told? Unverified: the model isn't told, so this is whether its own pick matches
+    # UNVERIFIED_POLICY. decided_by is "policy" on every new case file; older ones said
+    # "model" for unverified, where the model's answer was final and always agreed.
     if output["decided_by"] != "policy":
         return []
     agrees = output["model_recommendation"] == output["recommendation"]

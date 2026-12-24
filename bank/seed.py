@@ -75,6 +75,14 @@ def scenario_bad_merchant(db):
     db.execute("INSERT INTO cardholders VALUES ('card-bad', 'Ayesha Khan', '4417')")
     txn(db, "txn-bad-1", "card-bad", "m-ghostshop", 48.50, NOW - timedelta(days=1), channel="online")
 
+def scenario_high_value(db):
+    # four-eyes: disputes of $500+ need two approvals. Two $1,200 online purchases at the
+    # ghost shop, never delivered: one for approve + approve, one for approve + reject.
+    # No rng here, so every other scenario's "random" data stays the same
+    db.execute("INSERT INTO cardholders VALUES ('card-high', 'Ayesha Khan', '4417')")
+    txn(db, "txn-high-1", "card-high", "m-ghostshop", 1200.00, NOW - timedelta(days=2), channel="online")
+    txn(db, "txn-high-2", "card-high", "m-ghostshop", 1200.00, NOW - timedelta(days=1), channel="online")
+
 MERCHANTS = [
     ("m-bistro",       "Corner Bistro",     "restaurant"),     # used by the scenarios
     ("m-ghostshop",    "GhostShop Online", "ecommerce"),      # used by the scenarios
@@ -114,6 +122,7 @@ if __name__ == "__main__":
         scenario_ce3(db)
         scenario_refunded(db)
         scenario_bad_merchant(db)
+        scenario_high_value(db)
     for table in ("cardholders", "merchants", "transactions", "disputes"):
         print(f"{table:<13}{db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]}")
     db.close()
