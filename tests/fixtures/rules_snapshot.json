@@ -1,0 +1,470 @@
+{
+ "get_rules": {
+  "10.4": [
+   {
+    "section": "10.4",
+    "pages": "p.22",
+    "chunk_index": 0,
+    "sha256": "e100da4b80897780c803546a66021ec9a1039c94aa477f785db64b2ec96b00e0"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.22",
+    "chunk_index": 1,
+    "sha256": "3cde66766e0e1374f6c7eaf10bb51c0111866e434ba27113a8edc2e88d93df28"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.22–23",
+    "chunk_index": 2,
+    "sha256": "a2812130f899e71cc983e034f7c0c47dcf3a1ae8a5be2b0ebae711c8554235dc"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.23",
+    "chunk_index": 3,
+    "sha256": "3548ad76046493241afde1aa17f3e7df250c59b5dba003e34f9455af63915871"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.23",
+    "chunk_index": 4,
+    "sha256": "0a159bc3a0b7869bad8733b3dfa60c307cd38526b989c222c5eec50ac3eb0001"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.23–24",
+    "chunk_index": 5,
+    "sha256": "9397b48652a675e35ca01d0ffd15b833a4968a99b1771445bf94dd7eed413d4d"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.24",
+    "chunk_index": 6,
+    "sha256": "fe6a94761d385b57597e6746c25b534b5c3f7c33dc42f80ee9fb0e6a4d835aea"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.24",
+    "chunk_index": 7,
+    "sha256": "8e98aadc1039dfb9bc6fbe9c8832364daf45deba698b7f45d802ab98f0fb9907"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.24–25",
+    "chunk_index": 8,
+    "sha256": "acf1627df63700ea02a8a7176df30ecb64d83f3e69e32d66167b9eaff5a59255"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.25",
+    "chunk_index": 9,
+    "sha256": "d830c4d1be5dab5a28df3d36c418355f6566d0e7269025bdbf077c6ed241871c"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.25",
+    "chunk_index": 10,
+    "sha256": "b5add8c57f0c9c213cbed1b578ab121c78cc30063beb8bbbf390a0830540a48a"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.25–26",
+    "chunk_index": 11,
+    "sha256": "ba55e7853ddc9a0b3ac4666f49edc9fec9d451e5f72e223910a6407d59ec0283"
+   },
+   {
+    "section": "10.4",
+    "pages": "p.26",
+    "chunk_index": 12,
+    "sha256": "6c74355ebc270d2399731c4179dee819c06c23f37d8ab195ece5def3ecaac8f6"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.77",
+    "chunk_index": 0,
+    "sha256": "8394bff59dc016eaa060cef81e5e95ede4986abb05f7a1602d678a5c6ad569c5"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.77",
+    "chunk_index": 1,
+    "sha256": "63829e5494c8fbc953fbab431f70a9f575aca35287f2770bf7fc1f2e778f4520"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.77–78",
+    "chunk_index": 2,
+    "sha256": "4dd2cf7c4dc07aac09e0d000f40478cadade4982b0d88d78ebfd443eaf6b2bc9"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.78",
+    "chunk_index": 3,
+    "sha256": "873a7c5b7acf15a6d0956cf3af98e6b4db8b07b36127fe3f0de46dc42671d3b0"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.78",
+    "chunk_index": 4,
+    "sha256": "6f776f2d640f45b84ad3e82495a7817ed25ad1bc08d6ea5c714bb3da9f402123"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.78–79",
+    "chunk_index": 5,
+    "sha256": "453e0deb35dbedd9b448b856efb982196ad8798f76f5296cc4f49e0ff3b0e55b"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.79",
+    "chunk_index": 6,
+    "sha256": "9f362eceb7b71205515e67018de2913d61203460d398e24ea3e8254f8df060df"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.79–80",
+    "chunk_index": 7,
+    "sha256": "ff41da6dab0046b04123fbca9e99f0517903c6711689e61d5724e99116b82f83"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.80",
+    "chunk_index": 8,
+    "sha256": "c86463ffe2b4d79a90688f6604a6985285e5d674da7fd37f16697b760df07f7c"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.80",
+    "chunk_index": 9,
+    "sha256": "ff882ec257ea82d69d39b66a717b3e8b78c0e326d7c43eba4ff8c6410fec5d84"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.80",
+    "chunk_index": 10,
+    "sha256": "68a39ca562c03cc1870dcbd985054ff931f28c140a6cf24e50252f17ea16332f"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.80–81",
+    "chunk_index": 11,
+    "sha256": "9b6513d328a924a384768320ac94334b639e72bb08a3a64eac877311acd5225c"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.81",
+    "chunk_index": 12,
+    "sha256": "c658a8895eabffecad6a8481dd5d90306544114976f0085e18c97e80d8cdc3a6"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.81",
+    "chunk_index": 13,
+    "sha256": "ae91153cc0539a040bbbcf74494a3411deaa0704926117e86912baaad19794ca"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.81",
+    "chunk_index": 14,
+    "sha256": "16b4456b6d6159463716fde43959ddc03b3b476bb14034de3a0ca409e2c5c66f"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.81–82",
+    "chunk_index": 15,
+    "sha256": "1094a2ed302dfe045565a650d50da4b8a93b92a53e9f91b97b805752547ff61b"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.82",
+    "chunk_index": 16,
+    "sha256": "f502d8bafd99d8983fc15625811b7f07b257958fde4291d36ca5cc0f7aa18933"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.82",
+    "chunk_index": 17,
+    "sha256": "ead0f6fcf9fb13f6e4d3120b65469caa6ba3b64ee16021ad1bc451b95db43aca"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.82–83",
+    "chunk_index": 18,
+    "sha256": "4378b5a156e7f3f8d06ed8362e17158ae97b099534c3a698585fbdfed5ed293d"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.83",
+    "chunk_index": 19,
+    "sha256": "e9b88fe7cf04e6fa17824ecde46d1e32c6c257170a7086a0b2f5b064da6c561f"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.83",
+    "chunk_index": 20,
+    "sha256": "9df01ad53a621471e95a32d9b493957daa4194eff4541f27150fb11ad3f856c8"
+   },
+   {
+    "section": "CE3.0",
+    "pages": "p.83",
+    "chunk_index": 21,
+    "sha256": "0796c9e56f89ce425d7bfc2bd499301f16d02f292274a15496da57c674929f3f"
+   },
+   {
+    "section": "GG-REFUND",
+    "pages": "p.8",
+    "chunk_index": 0,
+    "sha256": "feae5b6a9bc040d780fc059e01cb2aedae2545a04b27d4b9084e3feca9defcd3"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.8–9",
+    "chunk_index": 0,
+    "sha256": "75ee79857f113c5d14d041867661891d03d1394191d24396c32d391d2297b220"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.9",
+    "chunk_index": 1,
+    "sha256": "0039533fe5cd201602979cae0b86bee1d1925b97113d4e9423966fdd913fc8bd"
+   }
+  ],
+  "12.6": [
+   {
+    "section": "12.6",
+    "pages": "p.48",
+    "chunk_index": 0,
+    "sha256": "4fc2f62cdc2d558d032b6e47eed3756e4133e0746802901709afb81c1bba3e95"
+   },
+   {
+    "section": "12.6",
+    "pages": "p.48",
+    "chunk_index": 1,
+    "sha256": "d1e0616e541cb8500b46b98682bf2b89397d36d617e9a52114ac4ffdf2cf7517"
+   },
+   {
+    "section": "12.6",
+    "pages": "p.48–49",
+    "chunk_index": 2,
+    "sha256": "e8ff35df424299949b8c59526b1269c0bd12e989eecb22c60875d8b4ff420749"
+   },
+   {
+    "section": "12.6",
+    "pages": "p.49",
+    "chunk_index": 3,
+    "sha256": "d6b06abf92c7b6188eaa18b7c07fc6557ff5c4a4821d6fd935b3f280f5d85729"
+   },
+   {
+    "section": "12.6",
+    "pages": "p.49",
+    "chunk_index": 4,
+    "sha256": "9802affb801cdc7bc93656c1f1d5846cc43ab5f58a0007d167f896617f8e98da"
+   },
+   {
+    "section": "12.6",
+    "pages": "p.49–50",
+    "chunk_index": 5,
+    "sha256": "3e6def329f259b33552085b52cf483d36063c617a4b582fd43804ecb79e2bde1"
+   },
+   {
+    "section": "GG-REFUND",
+    "pages": "p.8",
+    "chunk_index": 0,
+    "sha256": "feae5b6a9bc040d780fc059e01cb2aedae2545a04b27d4b9084e3feca9defcd3"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.8–9",
+    "chunk_index": 0,
+    "sha256": "75ee79857f113c5d14d041867661891d03d1394191d24396c32d391d2297b220"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.9",
+    "chunk_index": 1,
+    "sha256": "0039533fe5cd201602979cae0b86bee1d1925b97113d4e9423966fdd913fc8bd"
+   }
+  ],
+  "13.1": [
+   {
+    "section": "13.1",
+    "pages": "p.55",
+    "chunk_index": 0,
+    "sha256": "54352c8fb64ae4968e060cd190630d2fd939352e4397c2221746792d3ab25cfc"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.55",
+    "chunk_index": 1,
+    "sha256": "3e53c1ea3408a07a304951fed9bbe1c793a0be0aa3132a3ee6d8fa3ac8d70bfa"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.55–56",
+    "chunk_index": 2,
+    "sha256": "72c12aed72d3299d6390324fa1497a428c6e93d5eeb1b9c52e4bbbf2973ae486"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.56",
+    "chunk_index": 3,
+    "sha256": "cb838601b0d3cea13c8774404501b0a07b9a27b1de746727c4412433f779ab04"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.56–57",
+    "chunk_index": 4,
+    "sha256": "875569ea8dd22efec813e6c62b7ff714adc0911301b734a95018073716f60cad"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.57",
+    "chunk_index": 5,
+    "sha256": "0801c9d51c2983468bc183ed4be11d925483a10003be612495f09adeed6cb7af"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.57–58",
+    "chunk_index": 6,
+    "sha256": "67b36b5b6da28b5a925bf4dce6ce7e161d35ef723e3d2019a16fa7d9eb1a2e5e"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.57–58",
+    "chunk_index": 7,
+    "sha256": "84fe83e32282ab54a875d83ef62bd773ad28fda55d4623b2fde0b989a5af1d00"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.58",
+    "chunk_index": 8,
+    "sha256": "6eae2e58e75aaa5a5c8f6465807b2c919a5c14d1af1b4a1a5301a1675348e73e"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.58",
+    "chunk_index": 9,
+    "sha256": "087dcb0eb575553799e085e4fd5d9695e60d04efed0633e8c5a067c809e5b41a"
+   },
+   {
+    "section": "13.1",
+    "pages": "p.58",
+    "chunk_index": 10,
+    "sha256": "b0108620fdf3f9de02857a0cb0e5215a0fdcf34eec67d38378aed749e2f98e52"
+   },
+   {
+    "section": "GG-REFUND",
+    "pages": "p.8",
+    "chunk_index": 0,
+    "sha256": "feae5b6a9bc040d780fc059e01cb2aedae2545a04b27d4b9084e3feca9defcd3"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.8–9",
+    "chunk_index": 0,
+    "sha256": "75ee79857f113c5d14d041867661891d03d1394191d24396c32d391d2297b220"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.9",
+    "chunk_index": 1,
+    "sha256": "0039533fe5cd201602979cae0b86bee1d1925b97113d4e9423966fdd913fc8bd"
+   }
+  ],
+  "13.3": [
+   {
+    "section": "13.3",
+    "pages": "p.61",
+    "chunk_index": 0,
+    "sha256": "64aa4437ead2daa7d98cf9d236aad1962444f59b54c23202f55ebb3e633830e5"
+   },
+   {
+    "section": "13.3",
+    "pages": "p.61",
+    "chunk_index": 1,
+    "sha256": "978197995f9b41683778cdfa928acf338315576c780d821f31f80bb3e0595907"
+   },
+   {
+    "section": "13.3",
+    "pages": "p.61–62",
+    "chunk_index": 2,
+    "sha256": "bfe11715e6754a3cff94e1aca8d6ae574f213637334aeecfe4f545bcdb1f1a22"
+   },
+   {
+    "section": "13.3",
+    "pages": "p.61–62",
+    "chunk_index": 3,
+    "sha256": "f7d8bd6fa8c055ab62a85ff6ef722bb10390fea7d0c52cb89eb8f0b39b350ebf"
+   },
+   {
+    "section": "13.3",
+    "pages": "p.62",
+    "chunk_index": 4,
+    "sha256": "6d897c735ec6416ce1c76ff8ba7297dc4ca292ee6831749d6c4bec4d1ea979e7"
+   },
+   {
+    "section": "13.3",
+    "pages": "p.62",
+    "chunk_index": 5,
+    "sha256": "e8689a515c85bc1cd726a24eb944bdc7e46014ade9519423c6b5c1dfe7d78eba"
+   },
+   {
+    "section": "13.3",
+    "pages": "p.62",
+    "chunk_index": 6,
+    "sha256": "04123f515e7676e117db259637108ae484aa289d85274622f06f2ced6591180e"
+   },
+   {
+    "section": "GG-REFUND",
+    "pages": "p.8",
+    "chunk_index": 0,
+    "sha256": "feae5b6a9bc040d780fc059e01cb2aedae2545a04b27d4b9084e3feca9defcd3"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.8–9",
+    "chunk_index": 0,
+    "sha256": "75ee79857f113c5d14d041867661891d03d1394191d24396c32d391d2297b220"
+   },
+   {
+    "section": "GG-WITHDRAWN",
+    "pages": "p.9",
+    "chunk_index": 1,
+    "sha256": "0039533fe5cd201602979cae0b86bee1d1925b97113d4e9423966fdd913fc8bd"
+   }
+  ]
+ },
+ "ce3": [
+  {
+   "section": "CE3.0",
+   "pages": "p.77–78",
+   "chunk_index": 2,
+   "sha256": "4dd2cf7c4dc07aac09e0d000f40478cadade4982b0d88d78ebfd443eaf6b2bc9"
+  },
+  {
+   "section": "CE3.0",
+   "pages": "p.78",
+   "chunk_index": 3,
+   "sha256": "873a7c5b7acf15a6d0956cf3af98e6b4db8b07b36127fe3f0de46dc42671d3b0"
+  },
+  {
+   "section": "CE3.0",
+   "pages": "p.78–79",
+   "chunk_index": 5,
+   "sha256": "453e0deb35dbedd9b448b856efb982196ad8798f76f5296cc4f49e0ff3b0e55b"
+  },
+  {
+   "section": "CE3.0",
+   "pages": "p.79",
+   "chunk_index": 6,
+   "sha256": "9f362eceb7b71205515e67018de2913d61203460d398e24ea3e8254f8df060df"
+  },
+  {
+   "section": "CE3.0",
+   "pages": "p.81–82",
+   "chunk_index": 15,
+   "sha256": "1094a2ed302dfe045565a650d50da4b8a93b92a53e9f91b97b805752547ff61b"
+  }
+ ]
+}

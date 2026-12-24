@@ -17,11 +17,12 @@ import contextvars
 import json
 import logging
 import operator
+import os
 import sys
 import textwrap
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
 from dotenv import load_dotenv
@@ -35,6 +36,7 @@ from pydantic import BaseModel, Field
 from rules import cite, get_rules
 from assess import assess, summarize_evidence
 from redact import redact, contains_card
+import audit
 from audit import AUDIT_DB, record
 from llm import FALLBACK_MODEL, FALLBACK_NEEDS_FOUR_EYES, invoke_with_fallback
 from langfuse import get_client
@@ -42,7 +44,26 @@ from langfuse.langchain import CallbackHandler
 
 load_dotenv()
 
-CHECKPOINT_DB = "checkpoints.db"
+# SQLite file for checkpoints when DATABASE_URL isn't set (see open_storage)
+CHECKPOINT_DB = os.environ.get("CHECKPOINT_DB", "checkpoints.db")
+
+
+@contextmanager
+def open_storage():
+    """The checkpointer, and the audit table ready beside it. Postgres when DATABASE_URL is
+    set (the compose stack), SQLite otherwise (the CLI and the tests: no database server).
+    The Postgres packages are imported only on that path, so CI doesn't need them.
+    CHECKPOINT_DB is read here, at call time, so tests can point it elsewhere."""
+    url = os.environ.get("DATABASE_URL")
+    if url:
+        from langgraph.checkpoint.postgres import PostgresSaver
+        with PostgresSaver.from_conn_string(url) as checkpointer:
+            checkpointer.setup()      # creates or migrates its tables; safe to run every start
+            audit.setup(url)
+            yield checkpointer
+    else:
+        with SqliteSaver.from_conn_string(CHECKPOINT_DB) as checkpointer:
+            yield checkpointer        # the SQLite audit table is created on its first write
 log = logging.getLogger(__name__)
 
 langfuse_handler = CallbackHandler()
@@ -167,14 +188,15 @@ def retrieve_rules(state: DisputeState) -> dict:
     return {"rules": get_rules(state["reason_code"])}
 
 
-# The mock bank, run as an MCP server over stdio. sys.executable is this venv's Python,
-# so the server gets the same packages; the absolute path works from any working directory.
+# The mock bank, a long-running MCP server over streamable HTTP: start it first with
+# `python bank/server.py` (FastMCP's default, 127.0.0.1:8000/mcp). Over stdio every dispute
+# spawned a fresh server process; now each gather is just HTTP calls to one that's already up.
+# Spelled streamable_http here and streamable-http in the server: the adapter accepts both
 MCP_CLIENT = MultiServerMCPClient({
     "bank": {
-        "transport": "stdio",
-        "command": sys.executable,
-        "args": [str(Path(__file__).parent / "bank" / "server.py")],
-    }
+        "transport": "streamable_http",
+        "url": os.environ.get("BANK_URL", "http://127.0.0.1:8000/mcp"),
+    },
 })
 
 
@@ -515,15 +537,15 @@ def review(graph, dispute_id, decision, actor):
     print(f"Status for {dispute_id}: {status}")
 
 
-def resume_and_record(graph, config, dispute_id, decision, actor, state, credential=None) -> dict:
+def resume_and_record(graph, config, dispute_id, decision, actor, state, key_id=None) -> dict:
     """Record the review, resume the graph with it, and void the record if the node refused
     it (possible when the state changed after the checks above, e.g. two reviews at once).
     Returns {"state": <values after resuming>} or {"refused": <reason>, "voided_row": <id>};
-    the caller (CLI or API) decides how to report it. credential: the API key's fingerprint,
+    the caller (CLI or API) decides how to report it. key_id: the API key's fingerprint,
     recorded beside the name (None from the CLI, which has no key)."""
     # Recorded before resuming: if the resume fails, the log still shows the decision that
     # was made and what it was made on. The payload is the interrupt's, i.e. what review showed
-    row = record(AUDIT_DB, dispute_id, actor, decision, state.tasks[0].interrupts[0].value, credential)
+    row = record(AUDIT_DB, dispute_id, actor, decision, state.tasks[0].interrupts[0].value, key_id)
     before = len(state.values.get("reviews", []))
     result = graph.invoke(Command(resume={"decision": decision, "actor": actor}), config)
 
@@ -534,7 +556,7 @@ def resume_and_record(graph, config, dispute_id, decision, actor, state, credent
         reviewed = {r["actor"] for r in after.values.get("reviews", [])}
         error = review_error({"decision": decision, "actor": actor}, reviewed) \
             or "Review refused by supervisor_review"
-        record(AUDIT_DB, dispute_id, actor, "void", {"voids": row, "reason": error}, credential)
+        record(AUDIT_DB, dispute_id, actor, "void", {"voids": row, "reason": error}, key_id)
         return {"refused": error, "voided_row": row}
     return {"state": result}
 
@@ -612,7 +634,7 @@ def main(argv):
     """Dispatch the CLI command against a graph backed by the SQLite checkpointer."""
     command, args = (argv[0], argv[1:]) if argv else (None, [])
 
-    with SqliteSaver.from_conn_string(CHECKPOINT_DB) as checkpointer:
+    with open_storage() as checkpointer:
         graph = build_graph().compile(checkpointer=checkpointer)
         try:
             if command == "run":

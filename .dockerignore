@@ -1,0 +1,21 @@
+# Secrets never enter an image: they're passed at run time (--env-file .env)
+.env
+.env.*
+
+# Local state and build leftovers, at any depth (a bare pattern only matches the build root).
+# bank.db is rebuilt by seed.py in the bank image
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/__pycache__/
+.venv/
+.pytest_cache/
+.git/
+.github/
+.DS_Store
+*.log
+
+# Not needed at run time. data/ holds the Visa PDF: the image gets the index built from it
+data/
+evals/
+tests/

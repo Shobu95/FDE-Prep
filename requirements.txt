@@ -1,0 +1,23 @@
+# The agent's runtime (api.py and what it imports), pinned to the local .venv.
+# torch is NOT here: the Dockerfile installs the CPU-only build first, which satisfies
+# sentence-transformers' torch requirement, so nothing pulls the CUDA build.
+fastapi==0.168.4
+uvicorn==0.54.0
+langgraph==1.2.16
+langgraph-checkpoint-sqlite==3.1.2     # without DATABASE_URL: the CLI, the tests
+langgraph-checkpoint-postgres==3.3.0   # with DATABASE_URL: the compose stack
+psycopg[binary]==3.3.11                # binary: bundles libpq, nothing to apt-get in the slim image
+langchain-core==1.9.6
+langchain-groq==1.1.3
+langchain-openai==1.8.11
+langchain-mcp-adapters==0.3.2
+mcp>=1.24,<2
+langchain-chroma==1.1.0
+chromadb==1.5.9           # the version that wrote chroma_db/: the on-disk format must match
+langchain-huggingface==1.2.3
+sentence-transformers==6.2.0
+transformers==5.21.0
+langfuse==5.2.0
+pydantic==2.14.1
+python-dotenv==1.2.4
+tenacity==9.1.4

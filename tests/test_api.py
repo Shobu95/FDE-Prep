@@ -220,7 +220,7 @@ def test_four_eyes_rests_on_the_key_not_the_body(client, monkeypatch):
     assert "status: filed" in r.json()["detail"]
 
     with sqlite3.connect(main.AUDIT_DB) as conn:
-        rows = conn.execute("SELECT actor, credential, action FROM audit WHERE dispute_id = ? ORDER BY id",
+        rows = conn.execute("SELECT actor, key_id, action FROM audit WHERE dispute_id = ? ORDER BY id",
                             (dispute_id,)).fetchall()
         everything = json.dumps(conn.execute("SELECT * FROM audit").fetchall())
     # Two accepted reviews, two rows: the 403 and the 409 were refused before anything was

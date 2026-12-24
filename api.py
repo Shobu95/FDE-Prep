@@ -1,6 +1,7 @@
 """HTTP front for the dispute graph: the portal submits, supervisors review.
 
-    uvicorn api:app --reload        # interactive docs at /docs
+    python bank/server.py                   # the mock bank MCP server, on port 8000
+    uvicorn api:app --reload --port 8001    # not 8000: that's the bank; docs at /docs
 
 Identity is an API key per caller, mapped to a name and role in the API_KEYS environment
 variable, e.g.
@@ -25,7 +26,6 @@ from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, ConfigDict
 
 import main
@@ -51,9 +51,9 @@ KEYS = load_keys(os.environ["API_KEYS"])
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """One compiled graph and one checkpointer connection for the life of the server.
-    main.CHECKPOINT_DB is read here, not at import, so tests can point it at a temp file."""
-    with SqliteSaver.from_conn_string(main.CHECKPOINT_DB) as checkpointer:
+    """One compiled graph and one checkpointer connection for the life of the server:
+    Postgres with DATABASE_URL, SQLite without (main.open_storage)."""
+    with main.open_storage() as checkpointer:
         app.state.graph = build_graph().compile(checkpointer=checkpointer)
         try:
             yield
@@ -232,7 +232,7 @@ def post_review(dispute_id: str, body: Review, g=Depends(graph), c=Depends(requi
                                      "The next review must be by a different person.")
         config = run_config(dispute_id, "dispute-review")
         outcome = resume_and_record(g, config, dispute_id, body.decision, actor, snapshot,
-                                    credential=c["key_id"])
+                                    key_id=c["key_id"])
         if "refused" in outcome:
             raise HTTPException(409, f"{outcome['refused']} (audit row {outcome['voided_row']} voided)")
         return {"dispute_id": dispute_id, "status": dispute_status(g.get_state(config))}

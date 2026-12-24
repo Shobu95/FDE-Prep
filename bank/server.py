@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -5,7 +6,10 @@ from mcp.server.fastmcp import FastMCP
 
 DB = Path(__file__).parent / "bank.db"
 NOW = datetime(2026, 11, 1, tzinfo=timezone.utc)   # same as seed.py: the seeded data is frozen at this date
-mcp = FastMCP("bank")
+# Loopback by default, so a local run isn't reachable from the network. The container sets
+# BANK_HOST=0.0.0.0: inside it, 127.0.0.1 means that container only, and the agent couldn't connect
+mcp = FastMCP("bank", host=os.environ.get("BANK_HOST", "127.0.0.1"),
+              port=int(os.environ.get("BANK_PORT", "8000")))
 
 def query(sql: str, params: tuple = ()) -> list[dict]:
     with sqlite3.connect(DB) as db:
@@ -114,4 +118,4 @@ def get_merchant_dispute_stats(transaction_id: str, as_of: str, days: int = 30) 
 
 
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+    mcp.run(transport="streamable-http")

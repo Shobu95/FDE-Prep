@@ -1,0 +1,2 @@
+# The bank server needs only the MCP SDK (seed.py is standard library)
+mcp>=1.24,<2

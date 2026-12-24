@@ -12,6 +12,9 @@ from pathlib import Path
 for key in ("GROQ_API_KEY", "OPENROUTER_API_KEY"):
     os.environ.setdefault(key, "test-placeholder-never-valid")
 os.environ.setdefault("LANGFUSE_TRACING_ENABLED", "false")
+# SQLite only: a DATABASE_URL in the shell would point the checkpointer and audit log at a
+# real Postgres, and the tests would write to it
+os.environ.pop("DATABASE_URL", None)
 # api.py reads this at import. Fixed test keys, not setdefault: the who-calls-what table
 # in test_api.py is written against exactly these three callers
 os.environ["API_KEYS"] = json.dumps({

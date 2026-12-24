@@ -1,0 +1,39 @@
+services:
+  bank:
+    build: { context: ., dockerfile: bank/Dockerfile }
+    # No ports: line. Only services on this network (the agent) can reach the bank; your
+    # browser and the internet can't. Least privilege, like the API's roles
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: disputes
+      # From .env, never written in this file. :? stops compose with this message if it's
+      # missing, instead of starting Postgres (and building DATABASE_URL) with an empty password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: disputes
+    volumes: [pgdata:/var/lib/postgresql/data]
+    # No ports: line either. Only the agent talks to the database
+    healthcheck:
+      # -h 127.0.0.1: check over TCP, the way the agent connects. On first boot the image runs
+      # a temporary socket-only server while it creates the database, then restarts it; a
+      # socket check can report ready during that window, a TCP check can't
+      test: ["CMD-SHELL", "pg_isready -U disputes -d disputes -h 127.0.0.1"]
+      interval: 5s
+      retries: 10
+
+  agent:
+    build: .
+    ports: ["8080:8080"]
+    env_file: .env                          # model, Langfuse and API keys: never baked into the image
+    environment:
+      BANK_URL: http://bank:8000/mcp        # services find each other by name; the bank listens on 8000
+      DATABASE_URL: postgresql://disputes:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/disputes
+    # No volume: checkpoints and the audit log are in Postgres (pgdata), not in this container
+    depends_on:
+      bank: { condition: service_started }
+      # Healthy, not just started: a started container isn't yet accepting connections
+      db: { condition: service_healthy }
+
+volumes:
+  pgdata:
