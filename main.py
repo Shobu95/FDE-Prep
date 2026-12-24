@@ -505,15 +505,25 @@ def review(graph, dispute_id, decision, actor):
               "The second review must be by a different person.")
         return
 
-    resume_and_record(graph, config, dispute_id, decision, actor, state)
+    outcome = resume_and_record(graph, config, dispute_id, decision, actor, state)
+    if "refused" in outcome:
+        print(f"{outcome['refused']}\nAudit row {outcome['voided_row']} voided. "
+              f"{dispute_id} is still awaiting review.")
+        return
+    result = outcome["state"]
+    status = result.get("status") or f"awaiting second review ({len(result['reviews'])} of 2 so far)"
+    print(f"Status for {dispute_id}: {status}")
 
 
-def resume_and_record(graph, config, dispute_id, decision, actor, state):
+def resume_and_record(graph, config, dispute_id, decision, actor, state, credential=None) -> dict:
     """Record the review, resume the graph with it, and void the record if the node refused
-    it (possible when the state changed after the checks above, e.g. two reviews at once)."""
+    it (possible when the state changed after the checks above, e.g. two reviews at once).
+    Returns {"state": <values after resuming>} or {"refused": <reason>, "voided_row": <id>};
+    the caller (CLI or API) decides how to report it. credential: the API key's fingerprint,
+    recorded beside the name (None from the CLI, which has no key)."""
     # Recorded before resuming: if the resume fails, the log still shows the decision that
     # was made and what it was made on. The payload is the interrupt's, i.e. what review showed
-    row = record(AUDIT_DB, dispute_id, actor, decision, state.tasks[0].interrupts[0].value)
+    row = record(AUDIT_DB, dispute_id, actor, decision, state.tasks[0].interrupts[0].value, credential)
     before = len(state.values.get("reviews", []))
     result = graph.invoke(Command(resume={"decision": decision, "actor": actor}), config)
 
@@ -524,11 +534,9 @@ def resume_and_record(graph, config, dispute_id, decision, actor, state):
         reviewed = {r["actor"] for r in after.values.get("reviews", [])}
         error = review_error({"decision": decision, "actor": actor}, reviewed) \
             or "Review refused by supervisor_review"
-        record(AUDIT_DB, dispute_id, actor, "void", {"voids": row, "reason": error})
-        print(f"{error}\nAudit row {row} voided. {dispute_id} is still awaiting review.")
-        return
-    status = result.get("status") or f"awaiting second review ({len(result['reviews'])} of 2 so far)"
-    print(f"Status for {dispute_id}: {status}")
+        record(AUDIT_DB, dispute_id, actor, "void", {"voids": row, "reason": error}, credential)
+        return {"refused": error, "voided_row": row}
+    return {"state": result}
 
 
 def print_case_file(case: dict | None):
