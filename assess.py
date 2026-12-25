@@ -37,9 +37,15 @@ def make_draft_model(labels: list[str]):
     )
 
 
-VERDICT_ORDER = ["blocked", "contradicted", "weakened", "supported", "unverified"]
+# evidence_unavailable first: when the bank's records couldn't be read, nothing else they
+# would have said is known, so no other verdict can stand in for it
+VERDICT_ORDER = ["evidence_unavailable", "blocked", "contradicted", "weakened", "supported", "unverified"]
 
 RESULT_TO_VERDICT = {
+    # Missing evidence is not the absence of evidence. Skipped (as it once was), "we couldn't
+    # check the bank" became "the bank had nothing to say": unverified, which for 10.4 and
+    # 13.1 is a recommendation to file
+    "unavailable": "evidence_unavailable",
     "blocks": "blocked",
     "contradicts": "contradicted",
     "weakens": "weakened",
@@ -49,8 +55,8 @@ RESULT_TO_VERDICT = {
 
 def compute_verdict(checks: list[dict]) -> str:
     """The most severe verdict any check points to, in VERDICT_ORDER.
-    Results with no verdict of their own ("unverified", "unavailable") are skipped,
-    and with nothing left the verdict is "unverified"."""
+    "unverified" results have no verdict of their own and are skipped; with nothing left,
+    the verdict is "unverified". "unavailable" is not skipped: see RESULT_TO_VERDICT."""
     verdicts = {RESULT_TO_VERDICT[c["result"]] for c in checks if c["result"] in RESULT_TO_VERDICT}
     return min(verdicts, key=VERDICT_ORDER.index, default="unverified")
 
@@ -59,6 +65,7 @@ def compute_verdict(checks: list[dict]) -> str:
 # model only explains them. unverified is left out on purpose: the bank's data settles
 # nothing there, so the model's judgment of the complaint is what's needed.
 DECIDED = {
+    "evidence_unavailable": "request_more_info",   # a human looks once the records can be read
     "blocked": "do_not_file",
     "contradicted": "request_more_info",   # e.g. a skimmed-card victim: a human looks again
     "weakened": "request_more_info",
@@ -85,11 +92,7 @@ def decide(checks: list[dict], verdict: str, reason_code: str) -> tuple[str, str
     """(recommendation, decisive finding). Code decides every case: a settled verdict by
     DECIDED and the check that set it (the first one whose result maps to the verdict;
     compute_verdict picked the most severe, so any of them did), unverified by reason code."""
-    unavailable = next((c for c in checks if c["result"] == "unavailable"), None)
-    if unavailable:
-        # The records weren't read, so "they don't contradict it" would be false
-        return "request_more_info", f"bank records unavailable ({unavailable['detail']})"
-    if verdict in DECIDED:
+    if verdict in DECIDED:            # evidence_unavailable included: the records weren't read
         decisive = next(c for c in checks if RESULT_TO_VERDICT.get(c["result"]) == verdict)
         return DECIDED[verdict], decisive["detail"]
     return UNVERIFIED_POLICY[reason_code]

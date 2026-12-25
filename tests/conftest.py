@@ -15,6 +15,11 @@ os.environ.setdefault("LANGFUSE_TRACING_ENABLED", "false")
 # SQLite only: a DATABASE_URL in the shell would point the checkpointer and audit log at a
 # real Postgres, and the tests would write to it
 os.environ.pop("DATABASE_URL", None)
+# bank/server.py reads these at import. Fixed test values: tests/test_bank_auth.py signs its
+# tokens for exactly this tenant and audience, with a local key (no Entra ID, no network)
+os.environ["AZURE_TENANT_ID"] = "00000000-0000-0000-0000-00000000test"
+os.environ["BANK_CLIENT_ID"] = "11111111-1111-1111-1111-11111111bank"
+os.environ["BANK_AUDIENCE"] = "api://dispute-bank-test"
 # api.py reads this at import. Fixed test keys, not setdefault: the who-calls-what table
 # in test_api.py is written against exactly these three callers
 os.environ["API_KEYS"] = json.dumps({

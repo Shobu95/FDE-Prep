@@ -1,8 +1,15 @@
+import logging
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import anyio
+import jwt
+from jwt import PyJWKClient
+from jwt.exceptions import PyJWKClientConnectionError
 from mcp.server.fastmcp import FastMCP
+from starlette.responses import JSONResponse
 
 DB = Path(__file__).parent / "bank.db"
 NOW = datetime(2026, 11, 1, tzinfo=timezone.utc)   # same as seed.py: the seeded data is frozen at this date
@@ -10,6 +17,82 @@ NOW = datetime(2026, 11, 1, tzinfo=timezone.utc)   # same as seed.py: the seeded
 # BANK_HOST=0.0.0.0: inside it, 127.0.0.1 means that container only, and the agent couldn't connect
 mcp = FastMCP("bank", host=os.environ.get("BANK_HOST", "127.0.0.1"),
               port=int(os.environ.get("BANK_PORT", "8000")))
+
+# ---------------------------------------------------------------------------
+# Auth: every request carries an Entra ID app token, checked five ways
+#   signature (Microsoft's published keys)  stops forged tokens
+#   iss = this tenant, v2.0                 stops tokens from another directory
+#   aud = this bank                         stops a real token for another API being replayed here
+#   exp                                     stops old, stolen tokens
+#   roles contains Bank.Read                stops apps in the tenant that were never granted access
+# ---------------------------------------------------------------------------
+
+log = logging.getLogger("bank.auth")
+
+TENANT = os.environ["AZURE_TENANT_ID"]
+# v2 tokens carry the bank's client ID as aud even when the api:// URI was requested
+AUDIENCES = [os.environ["BANK_CLIENT_ID"], os.environ["BANK_AUDIENCE"]]
+ISSUER = f"https://login.microsoftonline.com/{TENANT}/v2.0"
+JWKS = PyJWKClient(f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys")
+REQUIRED_ROLE = "Bank.Read"
+
+
+def verify(token: str) -> dict:
+    key = JWKS.get_signing_key_from_jwt(token).key        # cached after the first fetch
+    claims = jwt.decode(
+        token, key,
+        # Fixed, never taken from the token: otherwise a forged token says "alg": "none"
+        # (or HS256 keyed with our public key) and skips the signature check
+        algorithms=["RS256"],
+        audience=AUDIENCES, issuer=ISSUER,
+        # PyJWT checks exp only if it's present: require it, or a token without one never expires
+        options={"require": ["exp", "iss", "aud"]},
+    )
+    if REQUIRED_ROLE not in claims.get("roles", []):
+        raise PermissionError(f"app {claims.get('azp')} lacks role {REQUIRED_ROLE}")
+    return claims
+
+
+def deny(status: int):
+    """The same body for every 401, whichever check failed: naming the check would tell a
+    forger what to fix. The reason goes to the bank's log instead."""
+    body, challenge = {
+        401: ({"error": "invalid token"}, 'Bearer error="invalid_token"'),
+        403: ({"error": "forbidden"}, 'Bearer error="insufficient_scope"'),
+        503: ({"error": "unavailable"}, None),
+    }[status]
+    return JSONResponse(body, status, headers={"WWW-Authenticate": challenge} if challenge else None)
+
+
+class BearerAuth:
+    """Plain ASGI middleware, so MCP's streaming responses pass through untouched (Starlette's
+    BaseHTTPMiddleware is known to interfere with streaming). Lifespan events pass straight
+    through, so the MCP session manager still starts and stops."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        auth = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")
+        scheme, _, token = auth.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            log.warning("401: no bearer token")
+            return await deny(401)(scope, receive, send)
+        try:
+            # In a worker thread: fetching Microsoft's keys is blocking I/O, and would stall
+            # every other request on this event loop while it runs
+            await anyio.to_thread.run_sync(verify, token.strip())
+        except PyJWKClientConnectionError as e:     # our outage, not the caller's fault
+            log.error("503: can't fetch Entra signing keys: %s", e)
+            return await deny(503)(scope, receive, send)
+        except jwt.PyJWTError as e:
+            log.warning("401: %s: %s", type(e).__name__, e)
+            return await deny(401)(scope, receive, send)
+        except PermissionError as e:
+            log.warning("403: %s", e)
+            return await deny(403)(scope, receive, send)
+        await self.app(scope, receive, send)
 
 def query(sql: str, params: tuple = ()) -> list[dict]:
     with sqlite3.connect(DB) as db:
@@ -118,4 +201,7 @@ def get_merchant_dispute_stats(transaction_id: str, as_of: str, days: int = 30) 
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    import uvicorn
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
+    # Host and port from BANK_HOST/BANK_PORT, as before: loopback locally, 0.0.0.0 in the container
+    uvicorn.run(BearerAuth(mcp.streamable_http_app()), host=mcp.settings.host, port=mcp.settings.port)

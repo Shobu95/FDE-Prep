@@ -1,2 +1,3 @@
-# The bank server needs only the MCP SDK (seed.py is standard library)
+# The bank server: the MCP SDK, plus JWT checks on every request (seed.py is standard library)
 mcp>=1.24,<2
+pyjwt[crypto]==2.15.1     # [crypto]: RS256, which Entra ID signs with

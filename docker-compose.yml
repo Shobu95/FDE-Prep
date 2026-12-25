@@ -1,6 +1,12 @@
 services:
   bank:
     build: { context: ., dockerfile: bank/Dockerfile }
+    # Only what token checks need, not the whole .env: the bank has no use for model,
+    # Langfuse or database keys. Identifiers, not secrets
+    environment:
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:?set AZURE_TENANT_ID in .env}
+      BANK_CLIENT_ID: ${BANK_CLIENT_ID:?set BANK_CLIENT_ID in .env}
+      BANK_AUDIENCE: ${BANK_AUDIENCE:?set BANK_AUDIENCE in .env}
     # No ports: line. Only services on this network (the agent) can reach the bank; your
     # browser and the internet can't. Least privilege, like the API's roles
 

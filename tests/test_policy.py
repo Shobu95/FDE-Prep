@@ -13,7 +13,8 @@ def check(result):
 @pytest.mark.parametrize("results, verdict", [
     ([], "unverified"),
     (["unverified"], "unverified"),                    # no verdict of its own
-    (["unavailable"], "unverified"),
+    (["unavailable"], "evidence_unavailable"),        # missing evidence is not neutral evidence
+    (["unavailable", "blocks"], "evidence_unavailable"),   # ranked first: nothing outranks it
     (["supports"], "supported"),
     (["supports", "weakens"], "weakened"),             # most severe wins
     (["supports", "contradicts"], "contradicted"),
@@ -24,6 +25,7 @@ def test_compute_verdict_most_severe_wins(results, verdict):
 
 
 def test_decided_covers_every_verdict_but_unverified():
+    # evidence_unavailable is decided too: never left to UNVERIFIED_POLICY, which files 10.4 and 13.1
     assert set(VERDICT_ORDER) - set(DECIDED) == {"unverified"}
 
 
@@ -61,3 +63,17 @@ def test_merchant_evidence_never_becomes_a_gap():
     finished, gaps = finish_requirements(reqs)
     assert [r["status"] for r in finished] == ["merchant_side", "not_met", "met"]
     assert gaps == ["Card in cardholder's possession"]
+
+
+@pytest.mark.parametrize("code", sorted(UNVERIFIED_POLICY))
+@pytest.mark.parametrize("error", ["bank unavailable: RuntimeError: bank token: invalid_client",
+                                   "not found", "no transaction_id on the dispute"])
+def test_missing_evidence_is_never_read_as_unverified(code, error):
+    """An expired secret must not make the agent recommend filing: for every code, and every
+    way evidence goes missing, the verdict says so and a human is asked to look."""
+    checks = run_checks(code, {"error": error})
+    verdict = compute_verdict(checks)
+    recommendation, finding = decide(checks, verdict, code)
+    assert verdict == "evidence_unavailable"
+    assert recommendation == "request_more_info"
+    assert "bank records unavailable" in finding and error in finding

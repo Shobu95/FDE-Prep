@@ -5,7 +5,8 @@ SERIAL_DISPUTER_MIN = 3       # this many disputes in a year = flag for review
 
 def run_checks(reason_code: str, evidence: dict) -> list[dict]:
     if "error" in evidence:
-        return [{"check": "evidence", "result": "unavailable", "detail": evidence["error"]}]
+        return [{"check": "evidence", "result": "unavailable",
+                 "detail": f"bank records unavailable ({evidence['error']})"}]
 
     t, h, p, m = (evidence[k] for k in ("transaction", "history", "prior_disputes", "merchant_stats"))
     checks = []

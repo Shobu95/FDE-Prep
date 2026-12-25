@@ -16,3 +16,5 @@ langfuse==5.2.0
 pydantic==2.14.1
 python-dotenv==1.2.4
 tenacity==9.1.4
+msal==1.40.0              # an Entra ID app token for every bank session (local: client secret)
+azure-identity==1.27.1    # the same token in Azure, from the managed identity (no secret)
