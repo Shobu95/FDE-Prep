@@ -1,0 +1,14 @@
+# Build-time tools: ingest.py (PDF -> Chroma -> rules_index.json), query.py, explore_pdf.py.
+# The agent itself needs none of this: it reads rules_index.json (requirements.txt).
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu   # optional: CPU-only, smaller
+#   pip install -r requirements-dev.txt
+-r requirements.txt
+torch==2.15.0
+sentence-transformers==6.2.0
+transformers==5.21.0
+langchain-huggingface==1.2.3
+langchain-chroma==1.1.0
+chromadb==1.5.9           # the version that writes chroma_db/
+langchain-community==0.4.2   # PyPDFLoader
+pypdf==6.21.3
+langchain-text-splitters==1.1.3
