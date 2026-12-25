@@ -17,5 +17,7 @@
 
 # Not needed at run time. data/ holds the Visa PDF: the image gets the index built from it
 data/
+# Build-time only: the image gets rules_index.json instead
+chroma_db/
 evals/
 tests/

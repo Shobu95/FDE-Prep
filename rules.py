@@ -1,7 +1,38 @@
-from langchain_chroma import Chroma
+"""The Visa rule chunks the agent reads, from rules_index.json.
 
-_db = Chroma(persist_directory="chroma_db", collection_name="visa_rules")
-_search_db = None   # same collection plus the embedding model; built on first search_rules call
+ingest.py builds that file from the Chroma index: every chunk with its metadata, plus the
+answers to the fixed searches the agent runs (SEARCHES). The rulebook is static and the
+searches are constant, so both are worked out once at build time. At run time this module
+needs no Chroma, no embedding model and no torch: get_rules is a filter over a list, and
+search_rules is a lookup of chunk IDs saved by ingest.py.
+
+tests/test_rules_index.py checks both against a snapshot of what the Chroma version
+returned, so a re-ingest can't quietly change what the agent reads."""
+import json
+from pathlib import Path
+
+INDEX_FILE = Path(__file__).parent / "rules_index.json"
+
+CE3_QUERY = "What data must the merchant provide to qualify for Compelling Evidence 3.0?"
+
+# The searches ingest.py runs and saves: (query, section, k). search_rules answers only these
+SEARCHES = [(CE3_QUERY, "CE3.0", 5)]
+
+
+def _load() -> dict | None:
+    """Once, at import. Missing is not an error here: CI and the tests import this module
+    without the index (it's built from the PDF, which isn't in git). Using it is."""
+    return json.loads(INDEX_FILE.read_text()) if INDEX_FILE.exists() else None
+
+
+_INDEX = _load()
+
+
+def _index() -> dict:
+    if _INDEX is None:
+        raise FileNotFoundError(f"{INDEX_FILE.name} not found: build it with `python ingest.py` "
+                                "(needs requirements-dev.txt and the Visa PDF)")
+    return _INDEX
 
 
 def _to_rule(doc: str, meta: dict) -> dict:
@@ -19,27 +50,27 @@ def _to_rule(doc: str, meta: dict) -> dict:
 
 
 def get_rules(code: str) -> list[dict]:
-    data = _db.get(
-        where={"applies_to": {"$in": [code, "ALL"]}},
-        include=["documents", "metadatas"],
-    )
-    pairs = list(zip(data["documents"], data["metadatas"]))
-    pairs.sort(key=lambda p: (p[1]["section_type"] != "condition",
-                              p[1]["reason_code"], p[1]["chunk_index"]))
-    return [_to_rule(doc, meta) for doc, meta in pairs]
+    """Every chunk that applies to this reason code or to all of them: conditions first,
+    then by section and position. The same filter and sort the Chroma version used; the
+    sort is stable, and chunks are in the order Chroma returned them, so ties come out alike."""
+    chunks = [c for c in _index()["chunks"] if c["metadata"]["applies_to"] in (code, "ALL")]
+    chunks.sort(key=lambda c: (c["metadata"]["section_type"] != "condition",
+                               c["metadata"]["reason_code"], c["metadata"]["chunk_index"]))
+    return [_to_rule(c["text"], c["metadata"]) for c in chunks]
 
 
 def search_rules(query: str, section: str, k: int = 5) -> list[dict]:
-    """The k chunks of one section most similar to query, in reading order.
-    Needs the embedding model (~2s to load), so it is loaded here, the first time this
-    runs, not at import: callers that only use get_rules never pay for it."""
-    global _search_db
-    if _search_db is None:
-        from langchain_huggingface import HuggingFaceEmbeddings
-        _search_db = Chroma(persist_directory="chroma_db", collection_name="visa_rules",
-                            embedding_function=HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5"))
-    hits = _search_db.similarity_search(query, k=k, filter={"reason_code": section})
-    return sorted((_to_rule(d.page_content, d.metadata) for d in hits), key=lambda r: r["chunk_index"])
+    """The k chunks of one section most similar to query, in reading order, as ingest.py
+    found them with the embedding model. Only searches listed in SEARCHES were saved: any
+    other raises, rather than answering a changed query with the old query's chunks."""
+    for saved in _index()["searches"]:
+        if (saved["query"], saved["section"], saved["k"]) == (query, section, k):
+            by_id = {c["id"]: c for c in _index()["chunks"]}
+            hits = (_to_rule(by_id[i]["text"], by_id[i]["metadata"]) for i in saved["ids"])
+            return sorted(hits, key=lambda r: r["chunk_index"])
+    raise KeyError(f"No saved search for {(query, section, k)}: add it to rules.SEARCHES "
+                   "and re-run ingest.py")
+
 
 def cite(rules: list[dict]) -> list[str]:
     spans = {}

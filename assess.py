@@ -6,7 +6,7 @@ from pydantic import Field, create_model
 
 from checks import run_checks
 from llm import invoke_with_fallback
-from rules import search_rules
+from rules import CE3_QUERY, search_rules   # CE3_QUERY lives in rules.py: ingest.py saves its answer
 
 load_dotenv()
 
@@ -132,7 +132,6 @@ def summarize_evidence(evidence: dict) -> list[str]:
 
 
 
-CE3_QUERY = "What data must the merchant provide to qualify for Compelling Evidence 3.0?"
 
 
 def select_rules(rules: list[dict], evidence: dict) -> list[dict]:

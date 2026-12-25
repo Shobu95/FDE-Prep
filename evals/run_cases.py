@@ -1,4 +1,4 @@
-import json, sys, time
+import json, os, sys, time
 from dotenv import load_dotenv
 from langfuse import get_client, Evaluation
 from langfuse.langchain import CallbackHandler
@@ -15,6 +15,14 @@ PAUSE_SECONDS = 60
 
 with open("evals/cases.jsonl") as f:
     cases = [json.loads(line) for line in f]
+
+# CASES=case-ce3,case-refunded runs only those (e.g. to retry the ones a quota error crashed)
+if os.environ.get("CASES"):
+    wanted = set(os.environ["CASES"].split(","))
+    unknown = wanted - {c["id"] for c in cases}
+    if unknown:
+        sys.exit(f"Unknown case id(s) in CASES: {', '.join(sorted(unknown))}")
+    cases = [c for c in cases if c["id"] in wanted]
 
 data = [{
     "input": {"complaint": c["complaint"], "transaction_id": c["transaction_id"], "case_id": c["id"]},

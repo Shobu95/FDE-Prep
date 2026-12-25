@@ -1,4 +1,5 @@
 import bisect
+import json
 import re
 import shutil
 from langchain_community.document_loaders import PyPDFLoader
@@ -6,6 +7,8 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
+
+from rules import INDEX_FILE, SEARCHES
 
 PDF_PATH = "data/visa_dispute_guidelines.pdf"
 DB_DIR = "chroma_db"
@@ -156,6 +159,23 @@ def build_chunks(sections) -> list[Document]:
     return chunks
 
 
+def export_index(db: Chroma) -> None:
+    """Write rules_index.json: every chunk (text and all metadata, in the order Chroma
+    returns them) and the chunk IDs that answer each fixed search in rules.SEARCHES. The
+    agent reads only this file, so it needs no Chroma, embedding model or torch at run time."""
+    data = db.get(include=["documents", "metadatas"])
+    chunks = [{"id": i, "text": doc, "metadata": meta}
+              for i, doc, meta in zip(data["ids"], data["documents"], data["metadatas"])]
+    searches = []
+    for query, section, k in SEARCHES:
+        hits = db.similarity_search(query, k=k, filter={"reason_code": section})
+        searches.append({"query": query, "section": section, "k": k, "ids": [h.id for h in hits]})
+        print(f"Search saved: {section} k={k} -> chunks {sorted(h.metadata['chunk_index'] for h in hits)}")
+    INDEX_FILE.write_text(json.dumps({"doc_version": DOC_VERSION, "chunks": chunks,
+                                      "searches": searches}, indent=1, ensure_ascii=False))
+    print(f"Exported {len(chunks)} chunks and {len(searches)} search(es) to {INDEX_FILE.name}")
+
+
 if __name__ == "__main__":
     pages = PyPDFLoader(PDF_PATH).load()
     sections = extract_sections(pages)
@@ -171,4 +191,5 @@ if __name__ == "__main__":
     db = Chroma.from_documents(chunks, embeddings,
                                persist_directory=DB_DIR, collection_name="visa_rules")
     print(f"Stored in Chroma: {len(db.get()['ids'])}")
+    export_index(db)
     print("Ingested.")

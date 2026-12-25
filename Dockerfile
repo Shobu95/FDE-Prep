@@ -1,26 +1,19 @@
-# The dispute agent: FastAPI front, LangGraph pipeline, Chroma rule index, local embeddings.
-#   Build:  python ingest.py first (chroma_db/ is built from the Visa PDF, which isn't in git)
-#   Run:    docker run -p 8080:8080 --env-file .env -e BANK_URL=http://bank:8000/mcp \
-#               -v dispute-data:/data dispute-agent      (or: docker compose up, with Postgres)
+# The dispute agent: FastAPI front, LangGraph pipeline, rules read from rules_index.json.
+#   Build:  python ingest.py first (rules_index.json is built from the Visa PDF, which isn't
+#           in git; ingest.py needs requirements-dev.txt). No Chroma, model or torch in here
+#   Run:    docker compose up    (with Postgres), or
+#           docker run -p 8080:8080 --env-file .env -e BANK_URL=http://bank:8000/mcp \
+#               -v dispute-data:/data dispute-agent
 FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 
-# CPU-only PyTorch first. sentence-transformers would otherwise pull the default build, with
-# gigabytes of CUDA libraries this container never uses
-RUN pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-# Bake the embedding model into the image: no download, and no ~10s cold start, on the first
-# dispute. Offline afterwards, so a missing model fails loudly instead of downloading quietly
-ENV HF_HOME=/app/.hf
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-small-en-v1.5')"
-ENV HF_HUB_OFFLINE=1
-
-# The rulebook is static, so its index is a build artifact: built locally by ingest.py, copied in
-COPY chroma_db/ chroma_db/
+# The rulebook is static and the agent's one search is constant, so both were worked out at
+# build time by ingest.py: every chunk, plus the saved CE3.0 hits
+COPY rules_index.json .
 
 COPY *.py ./
 
