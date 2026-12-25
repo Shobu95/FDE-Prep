@@ -63,6 +63,7 @@ def managed_identity(monkeypatch):
     monkeypatch.setattr(main, "_managed_identity", None)
     monkeypatch.setattr(main, "_msal", None)
     monkeypatch.setenv("USE_MANAGED_IDENTITY", "1")
+    monkeypatch.setenv("AGENT_IDENTITY_CLIENT_ID", "id-of-the-identity")
     monkeypatch.setenv("BANK_AUDIENCE", "api://bank-x")
     # Nothing for MSAL to use: if the managed-identity path fell through, it would KeyError
     for name in ("AGENT_CLIENT_ID", "AGENT_CLIENT_SECRET"):
@@ -72,7 +73,8 @@ def managed_identity(monkeypatch):
 def test_managed_identity_needs_no_secret_and_asks_for_the_banks_audience(managed_identity):
     assert main.bank_token() == "mi-token"
     assert main._managed_identity.scopes == ["api://bank-x/.default"]
-    assert main._managed_identity.kwargs == {}      # system-assigned: no client ID passed
+    # User-assigned: without its client ID, Azure would look for a system-assigned one
+    assert main._managed_identity.kwargs == {"client_id": "id-of-the-identity"}
     assert main._msal is None                       # the secret path never ran
 
 

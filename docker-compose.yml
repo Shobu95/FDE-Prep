@@ -35,6 +35,9 @@ services:
     environment:
       BANK_URL: http://bank:8000/mcp        # services find each other by name; the bank listens on 8000
       DATABASE_URL: postgresql://disputes:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/disputes
+      # Local only: the agent owns this database and creates its own tables. In Azure it
+      # connects as disputes_app, which can't (scripts/setup_db.py)
+      DB_SETUP_ON_START: "1"
     # No volume: checkpoints and the audit log are in Postgres (pgdata), not in this container
     depends_on:
       bank: { condition: service_started }

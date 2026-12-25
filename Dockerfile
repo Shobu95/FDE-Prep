@@ -22,5 +22,10 @@ COPY *.py ./
 ENV CHECKPOINT_DB=/data/checkpoints.db AUDIT_DB=/data/audit.db
 RUN mkdir /data
 
+# Azure's DATABASE_URL says sslmode=verify-full: check the server's certificate, not just
+# encrypt. The slim image has no system CA certificates, so use certifi's (httpx brings it).
+# If this path goes stale the connection fails, it doesn't fall back to unverified
+ENV PGSSLROOTCERT=/usr/local/lib/python3.12/site-packages/certifi/cacert.pem
+
 EXPOSE 8080
 CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8080"]

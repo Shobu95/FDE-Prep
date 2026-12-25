@@ -54,13 +54,27 @@ def open_storage():
     """The checkpointer, and the audit table ready beside it. Postgres when DATABASE_URL is
     set (the compose stack), SQLite otherwise (the CLI and the tests: no database server).
     The Postgres packages are imported only on that path, so CI doesn't need them.
+    Creating tables is opt-in (DB_SETUP_ON_START, set only by the local compose stack): in
+    Azure the agent connects as disputes_app, which owns nothing and so can't remove the audit
+    triggers. There, scripts/setup_db.py creates everything, run by a person as the owner.
     CHECKPOINT_DB is read here, at call time, so tests can point it elsewhere."""
     url = os.environ.get("DATABASE_URL")
     if url:
         from langgraph.checkpoint.postgres import PostgresSaver
-        with PostgresSaver.from_conn_string(url) as checkpointer:
-            checkpointer.setup()      # creates or migrates its tables; safe to run every start
-            audit.setup(url)
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool   # PostgresSaver depends on it
+        # A pool that tests each connection before handing it out, not from_conn_string's
+        # single connection: once that drops (database restarted, idle too long), every
+        # request fails until the agent restarts. The kwargs are the ones PostgresSaver needs
+        with ConnectionPool(url, min_size=1, max_size=4, open=True,
+                            check=ConnectionPool.check_connection,
+                            kwargs={"autocommit": True, "prepare_threshold": 0,
+                                    "row_factory": dict_row}) as pool:
+            pool.wait(timeout=30)     # a bad URL or password stops startup, not the first request
+            checkpointer = PostgresSaver(pool)
+            if os.environ.get("DB_SETUP_ON_START"):
+                checkpointer.setup()  # creates or migrates its tables; safe to run every start
+                audit.setup(url)
             yield checkpointer
     else:
         with SqliteSaver.from_conn_string(CHECKPOINT_DB) as checkpointer:
@@ -236,7 +250,10 @@ def _managed_identity_token(scope: str) -> str:
     with _msal_lock:
         if _managed_identity is None:
             from azure.identity import ManagedIdentityCredential
-            _managed_identity = ManagedIdentityCredential()  # system-assigned: no client ID
+            # User-assigned (id-dispute-agent), so Azure has to be told which one. It exists
+            # apart from the container app, so its access was granted before the first deploy
+            _managed_identity = ManagedIdentityCredential(
+                client_id=os.environ["AGENT_IDENTITY_CLIENT_ID"])
     try:
         return _managed_identity.get_token(scope).token
     except Exception as e:

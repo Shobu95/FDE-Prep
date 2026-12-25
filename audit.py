@@ -102,7 +102,7 @@ CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit
 
 
 def setup(target: str = None) -> None:
-    """Create the Postgres table and triggers. Once at startup, not per write: re-creating
+    """Create the Postgres table and triggers. Run as the owner, not per write: re-creating
     triggers on every insert would be slow and would race with concurrent writes. One
     transaction, so there is no moment with the table present and the triggers dropped.
     SQLite needs no call: its schema is IF NOT EXISTS and applied on each write."""
