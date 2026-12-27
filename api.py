@@ -192,15 +192,22 @@ def run_dispute(g, dispute_id: str, complaint: str, transaction_id: str):
         _accepted.discard(dispute_id)
 
 
+def start_dispute(g, bg: BackgroundTasks, complaint: str, transaction_id: str, prefix: str = "") -> str:
+    """Queue one dispute and return its ID. The prefix marks where it came from: the public
+    demo's start with "demo-" (demo.py), and a real one is a bare UUID, so never does."""
+    dispute_id = f"{prefix}{uuid.uuid4()}"
+    _accepted.add(dispute_id)
+    bg.add_task(run_dispute, g, dispute_id, complaint, transaction_id)
+    return dispute_id
+
+
 @app.post("/disputes", status_code=202)
 def create(body: NewDispute, bg: BackgroundTasks, g=Depends(graph), c=Depends(require("submitter"))):
     # Checked here, not only in submit_dispute, so an empty complaint is a 422 the portal
     # sees, not a background failure it has to poll to find
     if not body.complaint.strip():
         raise HTTPException(422, "Empty complaint: nothing to classify")
-    dispute_id = str(uuid.uuid4())
-    _accepted.add(dispute_id)
-    bg.add_task(run_dispute, g, dispute_id, body.complaint, body.transaction_id)
+    dispute_id = start_dispute(g, bg, body.complaint, body.transaction_id)
     return JSONResponse({"dispute_id": dispute_id, "status": "processing"}, status_code=202,
                         headers={"Location": f"/disputes/{dispute_id}"})
 
@@ -212,13 +219,17 @@ def get_dispute(dispute_id: str, g=Depends(graph), c=Depends(any_caller)):
             "status": "processing" if snapshot is None else dispute_status(snapshot)}
 
 
-@app.get("/disputes/{dispute_id}/review")
-def get_review(dispute_id: str, g=Depends(graph), c=Depends(require("supervisor"))):
+def review_screen(snapshot) -> dict:
     """What the supervisor decides on: the interrupt payload, exactly as `main.py show`
     renders it. Blind: built from the payload only, so both reviewers see the same screen."""
-    payload = awaiting_review(g, dispute_id).tasks[0].interrupts[0].value
+    payload = snapshot.tasks[0].interrupts[0].value
     return {**payload,
             "fallback_parts": fallback_parts(payload.get("classify_model"), payload.get("case_file"))}
+
+
+@app.get("/disputes/{dispute_id}/review")
+def get_review(dispute_id: str, g=Depends(graph), c=Depends(require("supervisor"))):
+    return review_screen(awaiting_review(g, dispute_id))
 
 
 @app.post("/disputes/{dispute_id}/review")
@@ -236,3 +247,9 @@ def post_review(dispute_id: str, body: Review, g=Depends(graph), c=Depends(requi
         if "refused" in outcome:
             raise HTTPException(409, f"{outcome['refused']} (audit row {outcome['voided_row']} voided)")
         return {"dispute_id": dispute_id, "status": dispute_status(g.get_state(config))}
+
+
+# Last, not at the top: demo.py calls the functions above, so they have to exist first
+from demo import router as demo_router  # noqa: E402
+
+app.include_router(demo_router)
