@@ -1,6 +1,6 @@
-# The agent's runtime (api.py and what it imports), pinned to the local .venv.
-# No Chroma, embedding model or torch: rules come from rules_index.json, built by ingest.py
-# with requirements-dev.txt.
+# The agent's runtime (the disputes package), pinned to the local .venv.
+# No Chroma, embedding model or torch: rules come from rules_index.json, built by
+# ingestion/ingest.py with requirements-dev.txt.
 fastapi==0.168.4
 uvicorn==0.54.0
 langgraph==1.2.16

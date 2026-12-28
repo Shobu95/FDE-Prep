@@ -1,6 +1,6 @@
 """The Visa rule chunks the agent reads, from rules_index.json.
 
-ingest.py builds that file from the Chroma index: every chunk with its metadata, plus the
+ingestion/ingest.py builds that file from the Chroma index: every chunk with its metadata, plus the
 answers to the fixed searches the agent runs (SEARCHES). The rulebook is static and the
 searches are constant, so both are worked out once at build time. At run time this module
 needs no Chroma, no embedding model and no torch: get_rules is a filter over a list, and
@@ -32,7 +32,7 @@ _INDEX = _load()
 
 def _index() -> dict:
     if _INDEX is None:
-        raise FileNotFoundError(f"{INDEX_FILE.name} not found: build it with `python ingest.py` "
+        raise FileNotFoundError(f"{INDEX_FILE.name} not found: build it with `python ingestion/ingest.py` "
                                 "(needs requirements-dev.txt and the Visa PDF)")
     return _INDEX
 
@@ -76,7 +76,7 @@ def search_rules(query: str, section: str, k: int = 5) -> list[dict]:
             hits = (_to_rule(by_id[i]["text"], by_id[i]["metadata"]) for i in saved["ids"])
             return sorted(hits, key=lambda r: r["chunk_index"])
     raise KeyError(f"No saved search for {(query, section, k)}: add it to rules.SEARCHES "
-                   "and re-run ingest.py")
+                   "and re-run ingestion/ingest.py")
 
 
 def cite(rules: list[dict]) -> list[str]:

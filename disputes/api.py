@@ -1,7 +1,7 @@
 """HTTP front for the dispute graph: the portal submits, supervisors review.
 
     python bank/server.py                   # the mock bank MCP server, on port 8000
-    DEMO_CLOCK=2026-11-01T00:00:00+00:00 uvicorn api:app --reload --port 8001
+    DEMO_CLOCK=2026-11-01T00:00:00+00:00 uvicorn disputes.api:app --reload --port 8001
                                             # not 8000: that's the bank; docs at /docs
 
 Identity is an API key per caller, mapped to a name and role in the API_KEYS environment
