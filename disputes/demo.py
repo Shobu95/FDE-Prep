@@ -1,7 +1,7 @@
 """The public demo: anyone can start a prepared dispute and review it, no API key.
 
-It runs the real agent (api.py's own submit and review functions), so what keeps it safe is
-what a visitor can't do:
+It runs the real agent (the submit and review functions in service.py that api.py uses), so what
+keeps it safe is what a visitor can't do:
     - choose the complaint or the transaction: they pick a scenario, nothing else
     - reach a real dispute: every demo ID starts with "demo-", real ones never do, and
       demo_only turns anything else away before a dispute is looked up
@@ -18,9 +18,10 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from disputes import api   # api.py imports this module on its last lines, once everything used here exists
 from disputes.assess import deciding_line
 from disputes.review import FOUR_EYES_THRESHOLD, second_review_reasons
+from disputes.service import (awaiting_review, dispute_status, graph, load, review_dispute, review_screen,
+                              start_dispute)
 
 router = APIRouter(prefix="/demo")
 
@@ -162,33 +163,32 @@ def scenarios():
 
 
 @router.post("/disputes", status_code=202)
-def start(body: Start, request: Request, bg: BackgroundTasks, g=Depends(api.graph)):
+def start(body: Start, request: Request, bg: BackgroundTasks, g=Depends(graph)):
     scenario = SCENARIOS.get(body.scenario)
     if scenario is None:                       # before take_slot: a typo doesn't cost a start
         raise HTTPException(404, f"No scenario {body.scenario!r}")
     take_slot(visitor(request))
-    dispute_id = api.start_dispute(g, bg, scenario["complaint"], scenario["transaction_id"], prefix=PREFIX)
+    dispute_id = start_dispute(g, bg, scenario["complaint"], scenario["transaction_id"], prefix=PREFIX)
     return {"dispute_id": dispute_id, "status": "processing"}
 
 
 @router.get("/disputes/{dispute_id}")
-def get(dispute_id: str = Depends(demo_only), g=Depends(api.graph)):
+def get(dispute_id: str = Depends(demo_only), g=Depends(graph)):
     """The status, and the review screen with it while the dispute awaits review. As blind as
     the real one: after the first review both look exactly as they did before it."""
-    snapshot = api.load(g, dispute_id)
-    status = "processing" if snapshot is None else api.dispute_status(snapshot)
+    snapshot = load(g, dispute_id)
+    status = "processing" if snapshot is None else dispute_status(snapshot)
     return {"dispute_id": dispute_id, "status": status,
             # The node that runs next: while processing, the one running now. The page's progress
             # row shows this. None before the first checkpoint and once the dispute is closed
             "step": snapshot.next[0] if snapshot and snapshot.next else None,
             "two_reviews": two_reviews(snapshot.values) if status == "awaiting_review" else None,
-            "review": public_screen(api.review_screen(snapshot)) if status == "awaiting_review" else None}
+            "review": public_screen(review_screen(snapshot)) if status == "awaiting_review" else None}
 
 
 @router.post("/disputes/{dispute_id}/review")
-def review(body: DemoReview, dispute_id: str = Depends(demo_only), g=Depends(api.graph)):
-    # post_review checks this too, but it makes the dispute's lock first and keeps it. With no
+def review(body: DemoReview, dispute_id: str = Depends(demo_only), g=Depends(graph)):
+    # review_dispute checks this too, but it makes the dispute's lock first and keeps it. With no
     # API key in front, made-up IDs would each leave a lock in memory
-    api.awaiting_review(g, dispute_id)
-    return api.post_review(dispute_id, api.Review(decision=body.decision), g,
-                           {"name": f"demo:{body.reviewer}", "key_id": None})
+    awaiting_review(g, dispute_id)
+    return review_dispute(g, dispute_id, body.decision, f"demo:{body.reviewer}", None)

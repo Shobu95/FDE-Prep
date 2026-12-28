@@ -275,9 +275,9 @@ def test_demo_clock_stamps_disputes_and_its_absence_means_now(client, monkeypatc
         config = {"configurable": {"thread_id": submit(client)}}
         return datetime.fromisoformat(api.app.state.graph.get_state(config).values["received_at"])
 
-    monkeypatch.setattr(api, "DEMO_CLOCK", SEED_NOW)
+    monkeypatch.setattr(service, "DEMO_CLOCK", SEED_NOW)
     assert received_at() == datetime.fromisoformat(SEED_NOW)
-    monkeypatch.setattr(api, "DEMO_CLOCK", None)
+    monkeypatch.setattr(service, "DEMO_CLOCK", None)
     assert abs(datetime.now(timezone.utc) - received_at()) < timedelta(minutes=1)
 
 
@@ -292,7 +292,7 @@ def test_a_bad_demo_clock_stops_startup():
 def test_empty_complaint_is_422_and_nothing_is_queued(client):
     r = client.post("/disputes", headers=as_(PORTAL), json={"complaint": "   ", "transaction_id": "txn-small"})
     assert r.status_code == 422
-    assert not api._accepted
+    assert not service._accepted
 
 
 def test_a_node_that_raises_shows_as_failed(client, monkeypatch):

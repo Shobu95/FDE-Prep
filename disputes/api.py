@@ -18,26 +18,23 @@ worker thread with no event loop, so evidence.run_async's asyncio.run path works
 import hashlib
 import hmac
 import json
-import logging
 import os
-import threading
-import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from langfuse import get_client
 from pydantic import BaseModel, ConfigDict
 
+from disputes import service
+from disputes.demo import router as demo_router
 from disputes.graph import build_graph
-from disputes.review import fallback_parts
-from disputes.service import resume_and_record, run_config, submit_dispute
+from disputes.service import (awaiting_review, dispute_status, graph, load, review_dispute, review_screen,
+                              start_dispute)
 from disputes.storage import open_storage
-
-log = logging.getLogger(__name__)
 
 ROLES = {"submitter", "supervisor"}
 
@@ -67,7 +64,9 @@ def load_clock(raw: str | None) -> str | None:
     return raw
 
 
-DEMO_CLOCK = load_clock(os.environ.get("DEMO_CLOCK"))
+# Set from here, not read by service.py: the CLI and the evals import that too, and a bad
+# DEMO_CLOCK is only the server's problem
+service.DEMO_CLOCK = load_clock(os.environ.get("DEMO_CLOCK"))
 
 
 @asynccontextmanager
@@ -118,63 +117,6 @@ def any_caller(c: dict = Depends(caller)) -> dict:
     return c
 
 
-def graph(request: Request):
-    return request.app.state.graph
-
-
-# ---------------------------------------------------------------------------
-# Status
-# ---------------------------------------------------------------------------
-
-# Accepted but not yet checkpointed: lets a poll right after the 202 say "processing"
-# instead of 404. In memory, so a restart forgets it; by then the dispute either reached
-# its first checkpoint or its background task died with the process.
-_accepted: set[str] = set()
-
-# One review at a time per dispute: two supervisors resuming the same thread at once
-# would both pass the checks before either resume landed
-_review_locks: dict[str, threading.Lock] = {}
-_review_locks_guard = threading.Lock()
-
-
-def review_lock(dispute_id: str) -> threading.Lock:
-    with _review_locks_guard:
-        return _review_locks.setdefault(dispute_id, threading.Lock())
-
-
-def dispute_status(snapshot) -> str:
-    """filed / rejected / escalated / needs_manual_triage once terminal; otherwise
-    awaiting_review, failed (a node raised: LangGraph keeps the error in the checkpoint),
-    or processing. Deliberately says nothing about earlier reviews: a second reviewer who
-    polls this must not learn the first one's decision."""
-    if snapshot.values.get("status"):
-        return snapshot.values["status"]
-    # Before the next check: if supervisor_review itself raised, next still points at it,
-    # but there is no interrupt to review
-    if any(t.error for t in snapshot.tasks):
-        return "failed"
-    if snapshot.next == ("supervisor_review",) and snapshot.tasks[0].interrupts:
-        return "awaiting_review"
-    return "processing"
-
-
-def load(g, dispute_id: str):
-    snapshot = g.get_state({"configurable": {"thread_id": dispute_id}})
-    if not snapshot.values:
-        if dispute_id in _accepted:
-            return None
-        raise HTTPException(404, f"No dispute {dispute_id}")
-    return snapshot
-
-
-def awaiting_review(g, dispute_id: str):
-    snapshot = load(g, dispute_id)
-    status = "processing" if snapshot is None else dispute_status(snapshot)
-    if status != "awaiting_review":
-        raise HTTPException(409, f"{dispute_id} is not awaiting review (status: {status})")
-    return snapshot
-
-
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -203,30 +145,6 @@ def health():
     return {"ok": True}
 
 
-def run_dispute(g, dispute_id: str, complaint: str, transaction_id: str):
-    """Background task: the full graph run, up to the supervisor_review pause."""
-    try:
-        # Without DEMO_CLOCK, intake stamps the real time
-        clock = {"received_at": DEMO_CLOCK} if DEMO_CLOCK else {}
-        submit_dispute(g, complaint, transaction_id, run_config(dispute_id, "dispute-api"),
-                       dispute_id=dispute_id, **clock)
-    except Exception:
-        # The checkpoint holds the error (status shows "failed"); the cause goes to the log,
-        # not to the submitter
-        log.exception("dispute %s failed", dispute_id)
-    finally:
-        _accepted.discard(dispute_id)
-
-
-def start_dispute(g, bg: BackgroundTasks, complaint: str, transaction_id: str, prefix: str = "") -> str:
-    """Queue one dispute and return its ID. The prefix marks where it came from: the public
-    demo's start with "demo-" (demo.py), and a real one is a bare UUID, so never does."""
-    dispute_id = f"{prefix}{uuid.uuid4()}"
-    _accepted.add(dispute_id)
-    bg.add_task(run_dispute, g, dispute_id, complaint, transaction_id)
-    return dispute_id
-
-
 @app.post("/disputes", status_code=202)
 def create(body: NewDispute, bg: BackgroundTasks, g=Depends(graph), c=Depends(require("submitter"))):
     # Checked here, not only in submit_dispute, so an empty complaint is a 422 the portal
@@ -245,14 +163,6 @@ def get_dispute(dispute_id: str, g=Depends(graph), c=Depends(any_caller)):
             "status": "processing" if snapshot is None else dispute_status(snapshot)}
 
 
-def review_screen(snapshot) -> dict:
-    """What the supervisor decides on: the interrupt payload, exactly as `disputes.cli show`
-    renders it. Blind: built from the payload only, so both reviewers see the same screen."""
-    payload = snapshot.tasks[0].interrupts[0].value
-    return {**payload,
-            "fallback_parts": fallback_parts(payload.get("classify_model"), payload.get("case_file"))}
-
-
 @app.get("/disputes/{dispute_id}/review")
 def get_review(dispute_id: str, g=Depends(graph), c=Depends(require("supervisor"))):
     return review_screen(awaiting_review(g, dispute_id))
@@ -260,22 +170,7 @@ def get_review(dispute_id: str, g=Depends(graph), c=Depends(require("supervisor"
 
 @app.post("/disputes/{dispute_id}/review")
 def post_review(dispute_id: str, body: Review, g=Depends(graph), c=Depends(require("supervisor"))):
-    actor = c["name"]
-    with review_lock(dispute_id):
-        snapshot = awaiting_review(g, dispute_id)
-        # 403, not 409: the dispute is in the right state, this caller may not do this to it
-        if actor in {r["actor"] for r in snapshot.values.get("reviews", [])}:
-            raise HTTPException(403, f"{actor} has already reviewed {dispute_id}. "
-                                     "The next review must be by a different person.")
-        config = run_config(dispute_id, "dispute-review")
-        outcome = resume_and_record(g, config, dispute_id, body.decision, actor, snapshot,
-                                    key_id=c["key_id"])
-        if "refused" in outcome:
-            raise HTTPException(409, f"{outcome['refused']} (audit row {outcome['voided_row']} voided)")
-        return {"dispute_id": dispute_id, "status": dispute_status(g.get_state(config))}
+    return review_dispute(g, dispute_id, body.decision, c["name"], c["key_id"])
 
-
-# Last, not at the top: demo.py calls the functions above, so they have to exist first
-from disputes.demo import router as demo_router  # noqa: E402
 
 app.include_router(demo_router)

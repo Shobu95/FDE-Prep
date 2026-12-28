@@ -118,7 +118,7 @@ def test_the_demo_opens_nothing_else(client):
 def test_unknown_demo_ids_are_404_and_leave_no_lock(client):
     assert client.get("/demo/disputes/demo-nope").status_code == 404
     assert review(client, "demo-nope", "reviewer-1").status_code == 404
-    assert "demo-nope" not in api._review_locks
+    assert "demo-nope" not in service._review_locks
 
 
 def test_reviewer_must_be_one_of_the_two(client):
