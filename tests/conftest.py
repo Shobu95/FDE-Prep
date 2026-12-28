@@ -1,6 +1,6 @@
 """Guardrail tests: deterministic code only, no LLM, no network, no quota.
 
-Placeholder keys are set before anything imports main/llm (both build their clients at
+Placeholder keys are set before anything imports disputes.llm (it builds its clients at
 import). They mean the test job needs no secrets, and that a test which accidentally
 reached a model would fail on auth instead of spending quota. setdefault + load_dotenv's
 no-override rule keep them in place even when a local .env has real keys."""

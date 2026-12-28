@@ -339,7 +339,7 @@ if __name__ == "__main__":
     print("compute_verdict([supports, contradicts]):", compute_verdict([supports, contradicts]))
     print("DECIDED covers every verdict but unverified:",
           set(VERDICT_ORDER) - set(DECIDED) == {"unverified"})
-    from disputes.main import Classification   # every code that reaches assess has a policy
+    from disputes.classify import Classification   # every code that reaches assess has a policy
     codes = set(Classification.model_fields["reason_code"].annotation.__args__) - {"OTHER"}
     print("UNVERIFIED_POLICY covers every code but OTHER:", set(UNVERIFIED_POLICY) == codes)
 

@@ -1,9 +1,9 @@
 import pytest
 
 from disputes.assess import (DECIDED, UNVERIFIED_POLICY, VERDICT_ORDER, compute_verdict, decide,
-                    finish_requirements)
+                             finish_requirements)
 from disputes.checks import fake_evidence, run_checks
-from disputes.main import Classification
+from disputes.classify import Classification
 
 
 def check(result):

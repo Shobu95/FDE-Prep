@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from disputes import api   # api.py imports this module on its last lines, once everything used here exists
 from disputes.assess import deciding_line
-from disputes.main import FOUR_EYES_THRESHOLD, second_review_reasons
+from disputes.review import FOUR_EYES_THRESHOLD, second_review_reasons
 
 router = APIRouter(prefix="/demo")
 

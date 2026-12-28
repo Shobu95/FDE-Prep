@@ -10,9 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from disputes import api
-from disputes import demo
-from disputes import main
+from disputes import api, demo, graph, service
 import test_api
 from disputes.assess import compute_verdict, decide
 from disputes.checks import run_checks
@@ -59,7 +57,7 @@ def test_two_different_reviewers_file_it(client):
     assert client.get(f"/demo/disputes/{dispute_id}").json() == {
         "dispute_id": dispute_id, "status": "filed", "step": None, "two_reviews": None, "review": None}
 
-    with sqlite3.connect(main.AUDIT_DB) as conn:
+    with sqlite3.connect(service.AUDIT_DB) as conn:
         rows = conn.execute("SELECT actor, key_id, action FROM audit ORDER BY id").fetchall()
     assert rows == [("demo:reviewer-1", None, "approve"), ("demo:reviewer-2", None, "approve")]
 
@@ -100,7 +98,7 @@ def test_a_real_dispute_is_unreachable(client):
 
     assert client.get(url, headers=as_(AYESHA)).json()["status"] == "awaiting_review"
     assert client.get(f"{url}/review", headers=as_(AYESHA)).json() == before
-    assert not Path(main.AUDIT_DB).exists()     # nothing was ever recorded
+    assert not Path(service.AUDIT_DB).exists()     # nothing was ever recorded
 
 
 def test_every_demo_dispute_route_is_demo_only():
@@ -206,8 +204,8 @@ def test_visitors_never_see_why_the_bank_failed(client, monkeypatch):
             "requirements": [{"requirement": secret, "citation": "13.1 p.55", "status": "not_met"}],
             "gaps": [secret], "citation_errors": [secret]}}
 
-    monkeypatch.setattr(main, "gather_evidence", lambda s: {"evidence": evidence})
-    monkeypatch.setattr(main, "assess", assess)
+    monkeypatch.setattr(graph, "gather_evidence", lambda s: {"evidence": evidence})
+    monkeypatch.setattr(graph, "assess", assess)
     with TestClient(api.app) as c:                    # a new app start, so the graph gets these stubs
         dispute_id = start(c).json()["dispute_id"]
         seen = c.get(f"/demo/disputes/{dispute_id}")

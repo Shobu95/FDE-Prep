@@ -7,7 +7,7 @@ if len(sys.argv) != 2:
 DATASET = sys.argv[1]
 
 load_dotenv()
-from disputes.main import classify
+from disputes.classify import classify
 from disputes.redact import redact
 from collections import defaultdict
 from langchain_core.callbacks import UsageMetadataCallbackHandler

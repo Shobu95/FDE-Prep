@@ -11,6 +11,8 @@ returned, so a re-ingest can't quietly change what the agent reads."""
 import json
 from pathlib import Path
 
+from disputes.state import DisputeState
+
 INDEX_FILE = Path(__file__).resolve().parent.parent / "rules_index.json"   # the repo root
 
 CE3_QUERY = "What data must the merchant provide to qualify for Compelling Evidence 3.0?"
@@ -57,6 +59,11 @@ def get_rules(code: str) -> list[dict]:
     chunks.sort(key=lambda c: (c["metadata"]["section_type"] != "condition",
                                c["metadata"]["reason_code"], c["metadata"]["chunk_index"]))
     return [_to_rule(c["text"], c["metadata"]) for c in chunks]
+
+
+def retrieve_rules(state: DisputeState) -> dict:
+    """Look up the Visa rule chunks that apply to the classified reason code."""
+    return {"rules": get_rules(state["reason_code"])}
 
 
 def search_rules(query: str, section: str, k: int = 5) -> list[dict]:

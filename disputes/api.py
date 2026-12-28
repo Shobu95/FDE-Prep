@@ -12,7 +12,7 @@ Production would sign supervisors in through Entra ID instead; the API key stand
 that identity, and the reviewer's name always comes from it, never from a request body.
 
 Endpoints are plain def, not async def: FastAPI runs them (and the background task) in a
-worker thread with no event loop, so main.run_async's asyncio.run path works unchanged.
+worker thread with no event loop, so evidence.run_async's asyncio.run path works unchanged.
 """
 
 import hashlib
@@ -29,10 +29,13 @@ from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
+from langfuse import get_client
 from pydantic import BaseModel, ConfigDict
 
-from disputes import main
-from disputes.main import build_graph, fallback_parts, resume_and_record, run_config, submit_dispute
+from disputes.graph import build_graph
+from disputes.review import fallback_parts
+from disputes.service import resume_and_record, run_config, submit_dispute
+from disputes.storage import open_storage
 
 log = logging.getLogger(__name__)
 
@@ -70,13 +73,13 @@ DEMO_CLOCK = load_clock(os.environ.get("DEMO_CLOCK"))
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """One compiled graph and one checkpointer connection for the life of the server:
-    Postgres with DATABASE_URL, SQLite without (main.open_storage)."""
-    with main.open_storage() as checkpointer:
+    Postgres with DATABASE_URL, SQLite without (storage.open_storage)."""
+    with open_storage() as checkpointer:
         app.state.graph = build_graph().compile(checkpointer=checkpointer)
         try:
             yield
         finally:
-            main.get_client().shutdown()   # flush traces, as the CLI does
+            get_client().shutdown()   # flush traces, as the CLI does
 
 
 app = FastAPI(title="Dispute Agent", lifespan=lifespan)
@@ -243,7 +246,7 @@ def get_dispute(dispute_id: str, g=Depends(graph), c=Depends(any_caller)):
 
 
 def review_screen(snapshot) -> dict:
-    """What the supervisor decides on: the interrupt payload, exactly as `main.py show`
+    """What the supervisor decides on: the interrupt payload, exactly as `disputes.cli show`
     renders it. Blind: built from the payload only, so both reviewers see the same screen."""
     payload = snapshot.tasks[0].interrupts[0].value
     return {**payload,
