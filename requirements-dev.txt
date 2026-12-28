@@ -1,4 +1,4 @@
-# Build-time tools, in ingestion/: ingest.py (PDF -> Chroma -> rules_index.json), query.py, explore_pdf.py.
+# Build-time tools, in ingestion/: ingest.py (PDF -> Chroma -> rules_index.json), explore_pdf.py.
 # The agent itself needs none of this: it reads rules_index.json (requirements.txt).
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu   # optional: CPU-only, smaller
 #   pip install -r requirements-dev.txt

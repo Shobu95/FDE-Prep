@@ -1,6 +1,5 @@
 """The command line: run one dispute, inspect it, review it.
 
-    python -m disputes.cli run                             # run every test complaint through the graph
     python -m disputes.cli inspect <dispute_id>            # show a dispute's current state and history
     python -m disputes.cli review <dispute_id> <decision> --as <name>  # approve/reject a dispute paused for review
     python -m disputes.cli show <dispute_id>               # show what the supervisor sees for a paused dispute
@@ -17,38 +16,6 @@ from disputes.llm import FALLBACK_MODEL, FALLBACK_NEEDS_FOUR_EYES
 from disputes.review import fallback_parts
 from disputes.service import resume_and_record, run_config, submit_dispute, thread_config
 from disputes.storage import open_storage
-
-# (complaint, expected reason code) pairs used by `run`
-TEST_CASES = [
-    (
-        "I ordered a jacket three weeks ago. Tracking says delivered but I never received it.",
-        "13.1",
-    ),
-    (
-        "There's a charge from an electronics store in Lagos. I've never been to Nigeria and didn't buy anything.",
-        "10.4",
-    ),
-    (
-        "I was charged twice for the same dinner, two identical amounts a minute apart.",
-        "12.6",
-    ),
-    (
-        "The laptop arrived with a cracked screen and doesn't turn on.",
-        "13.3",
-    ),
-    (
-        "I cancelled my gym membership in August but they still charged me in September.",
-        "OTHER",
-    ),
-    (
-        "Ordered a blue sofa, got a grey one, and it arrived two weeks late.",
-        "13.3",
-    ),
-    (
-        "My son used my card to buy game credits without asking me.",
-        "OTHER",
-    ),
-]
 
 # The mock bank's data is frozen at this time (bank/seed.py NOW). Disputes run with `try`
 # are stamped with it, so the merchant stats window lines up with the seeded disputes.
@@ -67,31 +34,6 @@ def try_one(graph, transaction_id: str, complaint: str):
     print(f"Dispute ID: {dispute_id}")
     print(f"Reason code: {result['reason_code']} (confidence {result['confidence']})")
     print(f"Status: {result.get('status', 'awaiting_review')}")
-
-
-def run_tests(graph):
-    """Push every test complaint through the graph and score the classifications."""
-    passed = 0
-    for complaint, expected in TEST_CASES:
-        dispute_id = str(uuid.uuid4())
-        # No transaction: these test complaints only exercise classification
-        result = submit_dispute(graph, complaint, None, run_config(dispute_id, "dispute-run"),
-                                dispute_id=dispute_id)
-
-        is_pass = result["reason_code"] == expected
-        passed += is_pass
-
-        print(f"Dispute ID: {dispute_id}")
-        print(f"Complaint: {complaint}")
-        print(f"Expected: {expected}")
-        print(f"Got: {result['reason_code']}")
-        print("PASS" if is_pass else "FAIL")
-        print(f"Confidence: {result['confidence']}")
-        print(f"Rationale: {result['rationale']}")
-        # Disputes paused at supervisor_review have no status yet
-        print(f"Status: {result.get('status', 'awaiting_review')}")
-        print("---")
-    print(f"Total score: {passed}/{len(TEST_CASES)}")
 
 
 def inspect(graph, dispute_id):
@@ -206,7 +148,7 @@ def show(graph, dispute_id):
         print(f"  {line}")
 
 
-USAGE = ("Usage: python -m disputes.cli run | inspect <dispute_id> | review <dispute_id> <approve|reject> --as <name>"
+USAGE = ("Usage: python -m disputes.cli inspect <dispute_id> | review <dispute_id> <approve|reject> --as <name>"
          " | show <dispute_id> | try <transaction_id> \"<complaint>\"")
 
 
@@ -217,9 +159,7 @@ def main(argv):
     with open_storage() as checkpointer:
         graph = build_graph().compile(checkpointer=checkpointer)
         try:
-            if command == "run":
-                run_tests(graph)
-            elif command == "inspect" and len(args) == 1:
+            if command == "inspect" and len(args) == 1:
                 inspect(graph, args[0])
             elif command == "review" and len(args) == 4 and args[2] == "--as":
                 review(graph, args[0], args[1], args[3])
