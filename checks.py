@@ -19,8 +19,7 @@ def run_checks(reason_code: str, evidence: dict) -> list[dict]:
     if reason_code == "10.4":
         if t["channel"] == "in_person":
             checks.append({"check": "channel", "result": "contradicts",
-                           "detail": "Claim is card-absent fraud, but the transaction was in person, "
-                                     "which contradicts the claim"})
+                           "detail": "The bank recorded this as an in-person purchase, not an online one"})
         if h["ce3_eligible"]:
             checks.append({"check": "ce3", "result": "weakens",
                            "detail": f"{len(h['prior_undisputed'])} prior undisputed purchases at this merchant "

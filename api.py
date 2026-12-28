@@ -1,7 +1,8 @@
 """HTTP front for the dispute graph: the portal submits, supervisors review.
 
     python bank/server.py                   # the mock bank MCP server, on port 8000
-    uvicorn api:app --reload --port 8001    # not 8000: that's the bank; docs at /docs
+    DEMO_CLOCK=2026-11-01T00:00:00+00:00 uvicorn api:app --reload --port 8001
+                                            # not 8000: that's the bank; docs at /docs
 
 Identity is an API key per caller, mapped to a name and role in the API_KEYS environment
 variable, e.g.
@@ -22,14 +23,16 @@ import os
 import threading
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
 from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 import main
-from main import SEED_NOW, build_graph, fallback_parts, resume_and_record, run_config, submit_dispute
+from main import build_graph, fallback_parts, resume_and_record, run_config, submit_dispute
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +50,21 @@ def load_keys(raw: str) -> dict[str, dict]:
 
 
 KEYS = load_keys(os.environ["API_KEYS"])
+
+
+def load_clock(raw: str | None) -> str | None:
+    """The time every dispute is stamped as received, or None for the real time. The mock bank's
+    data is frozen at 2026-11-01 and merchant stats count the 30 days before received_at, so
+    wherever that bank is used DEMO_CLOCK has to say so; with a real bank, leave it unset.
+    Checked at startup: a bad value would otherwise show up as a merchant with no disputes."""
+    if not raw:
+        return None
+    if datetime.fromisoformat(raw).tzinfo is None:
+        raise ValueError(f"DEMO_CLOCK needs a timezone, e.g. {raw}+00:00")
+    return raw
+
+
+DEMO_CLOCK = load_clock(os.environ.get("DEMO_CLOCK"))
 
 
 @asynccontextmanager
@@ -171,6 +189,12 @@ class Review(BaseModel):
     # no "actor" field: identity comes from the API key, never the body
 
 
+@app.get("/", include_in_schema=False)
+def home():
+    """The public demo page. It calls only /demo (demo.py)."""
+    return FileResponse(Path(__file__).with_name("static") / "demo.html")   # wherever uvicorn was started
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -179,11 +203,10 @@ def health():
 def run_dispute(g, dispute_id: str, complaint: str, transaction_id: str):
     """Background task: the full graph run, up to the supervisor_review pause."""
     try:
-        # received_at = SEED_NOW, as `main.py try` does: the mock bank's data is frozen at
-        # that date, and merchant stats count the 30 days before received_at. Drop it when
-        # this points at a real bank, and intake stamps the real time
+        # Without DEMO_CLOCK, intake stamps the real time
+        clock = {"received_at": DEMO_CLOCK} if DEMO_CLOCK else {}
         submit_dispute(g, complaint, transaction_id, run_config(dispute_id, "dispute-api"),
-                       dispute_id=dispute_id, received_at=SEED_NOW)
+                       dispute_id=dispute_id, **clock)
     except Exception:
         # The checkpoint holds the error (status shows "failed"); the cause goes to the log,
         # not to the submitter

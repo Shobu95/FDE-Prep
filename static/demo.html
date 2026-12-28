@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dispute agent demo</title>
+<meta name="description" content="An AI agent that investigates card disputes.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400..800&display=swap">
+<style>
+  /* One rule for colour: ink blue is what people do (choose, decide, sign). What the agent does
+     is black. The verdict has its own colour, and nothing else does. */
+  :root {
+    color-scheme: light;
+    --ink: #22309b; --ink-dark: #18236f; --ink-tint: #eceefa;
+    --text: #17181c; --muted: #5a5d66; --line: #d9dadf; --ground: #fff;
+    --good: #17633a; --warn: #8a5200; --bad: #ab2318; --plain: #454b57;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--ground); color: var(--text); overflow-wrap: anywhere;
+         font: 400 1rem/1.55 "Libre Franklin", "Franklin Gothic Book", "Helvetica Neue", Arial, sans-serif; }
+  h1, h2, h3, p, ol, ul, dl, dd, blockquote { margin: 0; padding: 0; }
+  ol, ul { list-style: none; }
+  h1, h2, h3 { text-wrap: balance; }
+  h3 { font-size: 1.25rem; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; }
+  .wrap { max-width: 1120px; margin-inline: auto; padding-inline: 24px; }
+  .muted { color: var(--muted); font-size: .9375rem; }
+  a { color: var(--ink); text-underline-offset: 3px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+  .band { background: var(--ink); color: #fff; }
+  .band :focus-visible { outline-color: #fff; }
+
+  /* Start: the pitch, then the cases */
+  #intro .wrap { display: grid; grid-template-columns: 1.7fr 1fr; gap: 24px 64px; align-items: end;
+                 padding-block: 72px 56px; }
+  h1 { font-size: clamp(2rem, 5vw, 3.25rem); font-weight: 800; line-height: 1.06; letter-spacing: -.028em; }
+  #intro p { font-size: 1.125rem; text-wrap: pretty; }
+  #cards { padding-block: 16px 24px; }
+  .card { display: grid; grid-template-columns: 5fr 7fr auto; gap: 4px 32px; align-items: baseline;
+          width: calc(100% + 40px); margin-inline: -20px; padding: 22px 20px; text-align: left;
+          background: none; border: 0; border-bottom: 1px solid var(--line); }
+  .card:last-child { border-bottom: 0; }
+  .card b { font-size: 1.25rem; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; }
+  .card span { color: var(--muted); }
+  .card i { font-style: normal; font-weight: 600; color: var(--ink); }
+  .card:hover:enabled { background: var(--ink-tint); }
+  .card:disabled { cursor: default; opacity: .45; }
+  .card[aria-pressed=true] { opacity: 1; background: var(--ink-tint); }
+
+  .error { margin-block: 20px; padding: 16px 20px; background: var(--bad); color: #fff; font-weight: 600; }
+  #error { max-width: 1072px; margin-inline: auto; }
+
+  /* A case */
+  #top .wrap { display: grid; grid-template-columns: 1fr auto; gap: 8px 32px; align-items: start; padding-block: 28px; }
+  #top h2 { font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 800; line-height: 1.15; letter-spacing: -.02em; }
+  #top p { font-size: 1.0625rem; grid-column: 1; }
+  #back { min-height: 44px; padding: 8px 18px; background: none; color: #fff; font-weight: 600;
+          border: 1.5px solid #fff; border-radius: 4px; }
+  #back:hover { background: #fff; color: var(--ink); }
+
+  #steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding-top: 28px; }
+  #steps li { padding-top: 10px; color: var(--muted); position: relative; }
+  #steps li::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px; background: var(--line); }
+  #steps .done { color: var(--text); }
+  #steps .done::before, #steps .now::before { background: var(--text); }
+  #steps .now { color: var(--text); font-weight: 700; }
+  #steps .failed { color: var(--bad); font-weight: 700; }
+  #steps .failed::before { background: var(--bad); }
+  @media (prefers-reduced-motion: no-preference) {
+    #steps .now::before { animation: working 1.1s ease-in-out infinite alternate; }
+    @keyframes working { from { opacity: 1; } to { opacity: .25; } }
+  }
+  #doing { min-height: 1.55em; margin-block: 10px 24px; }
+
+  .good { --tone: var(--good); } .warn { --tone: var(--warn); }
+  .bad { --tone: var(--bad); }   .plain { --tone: var(--plain); }
+  .verdict { padding: 36px 40px; background: var(--tone); color: #fff; }
+  .verdict h2 { font-size: clamp(1.75rem, 4.4vw, 2.75rem); font-weight: 800; line-height: 1.08; letter-spacing: -.025em; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 48px; margin-block: 24px; }
+  .sides blockquote { margin-top: 2px; font-size: 1.1875rem; font-weight: 600; line-height: 1.4; }
+
+  .columns { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px 56px; align-items: start; }
+  .part { padding-block: 36px; border-bottom: 1px solid var(--line); }
+  .part:last-child { border-bottom: 0; }
+  .part h3 { margin-bottom: 14px; }
+  .part h3 + .muted { margin-top: -10px; margin-bottom: 12px; }
+
+  .part p + .muted { margin-top: 12px; }
+
+  dl { font-variant-numeric: tabular-nums; }
+  dl div { display: grid; grid-template-columns: 5fr 7fr; gap: 0 24px; padding: 9px 16px; margin-inline: -16px; }
+  dt { color: var(--muted); }
+  dd::first-letter { text-transform: uppercase; }
+  .deciding { padding-block: 16px; margin-bottom: 8px; background: color-mix(in srgb, var(--tone) 11%, #fff);
+              font-size: 1.1875rem; font-weight: 700; line-height: 1.4; }
+  .deciding dt { color: inherit; }
+
+  .reqs li { display: grid; grid-template-columns: 1fr 172px; gap: 4px 24px; padding-block: 14px;
+             border-top: 1px solid var(--line); }
+  .reqs li:first-child { border-top: 0; }
+  .reqs div { font-size: .9375rem; }
+  .reqs div p + p { color: var(--muted); }
+  .reqs div .met { color: var(--good); font-weight: 600; }
+  .reqs div .not_met, .reqs div .unchecked { color: var(--bad); font-weight: 600; }
+
+  /* Approval: two slots, one per person. Reviewer 1's is covered while Reviewer 2 decides,
+     with the pattern printed inside bank envelopes so nobody can read through them */
+  .decision { position: sticky; top: 24px; margin-top: 36px; padding: 24px; border: 2px solid var(--ink); border-radius: 4px; }
+  .decision p { margin-top: 8px; }
+  .slots { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .slots li { display: flex; flex-direction: column; justify-content: space-between; min-height: 104px; padding: 12px 14px;
+              border: 1.5px solid currentColor; border-radius: 4px; line-height: 1.35; }
+  .slots b { font-weight: 700; }
+  .slots .waiting { border-style: dashed; }
+  .slots .you { background: #fff; color: var(--ink); border-color: #fff; }
+  .decision .slots { margin-top: 16px; }
+  .decision .slots .you { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .decision .slots .waiting { color: var(--ink); }
+  .slots .hidden-choice { border-color: #fff;
+    background: repeating-linear-gradient(45deg, #ffffff38 0 2px, #0000 2px 7px),
+                repeating-linear-gradient(-45deg, #ffffff38 0 2px, #0000 2px 7px); }
+  .slots .hidden-choice > * { align-self: start; padding: 1px 7px; margin-left: -4px; background: var(--ink); }
+
+  .handover { display: grid; grid-template-columns: 1fr 360px; gap: 24px 56px; align-items: center; padding: 36px 40px; }
+  .handover h2 { font-size: clamp(1.625rem, 3.6vw, 2.25rem); font-weight: 800; line-height: 1.1; letter-spacing: -.022em; }
+  .handover p { margin-top: 12px; font-size: 1.0625rem; }
+
+  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+  .buttons button { min-height: 48px; padding: 10px 8px; border-radius: 4px; font-weight: 600;
+                    border: 1.5px solid var(--ink); background: #fff; color: var(--ink); }
+  .buttons button:hover:enabled { background: var(--ink); color: #fff; }
+  .buttons button:disabled { opacity: .45; cursor: default; }
+
+  #outcome { padding: 40px; background: var(--tone); color: #fff; }
+  #outcome h2 { font-size: clamp(1.75rem, 4.4vw, 2.75rem); font-weight: 800; line-height: 1.08; letter-spacing: -.025em; }
+  #outcome > p { margin-top: 10px; font-size: 1.125rem; }
+  #outcome .slots { max-width: 400px; margin-top: 28px; }
+  #outcome .slots li { border-color: #fff; }
+
+  #review, #outcome { scroll-margin-top: 0; }
+  footer { margin-top: 40px; border-top: 1px solid var(--line); }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 32px; padding-block: 24px 40px; }
+  footer a { margin-left: 14px; }
+
+  @media (max-width: 860px) {
+    .columns, .handover { grid-template-columns: 1fr; }
+    .columns { gap: 0; }
+    .decision { position: static; margin-block: 8px 0; }
+    .handover .slots { max-width: 400px; }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding-inline: 18px; }
+    #intro .wrap { grid-template-columns: 1fr; gap: 14px; padding-block: 40px 32px; }
+    #cards { padding-block: 4px 8px; }
+    .card { grid-template-columns: 1fr; width: calc(100% + 36px); margin-inline: -18px; padding: 18px; }
+    .card i { margin-top: 4px; }
+    /* Edge to edge on a phone */
+    .verdict, .handover, #outcome { margin-inline: -18px; padding: 28px 18px; }
+    .sides, dl div { grid-template-columns: 1fr; }
+    .part { padding-block: 28px; }
+    .reqs li { grid-template-columns: 1fr; }
+    .reqs div { display: flex; flex-wrap: wrap; gap: 0 14px; }
+    .decision { padding: 18px; }
+    #error { margin-inline: 18px; }
+    footer a { display: inline-block; padding-block: 8px; }
+  }
+</style>
+</head>
+<body>
+<div id="picker">
+  <header id="intro" class="band"><div class="wrap">
+    <h1>An AI agent that investigates card disputes. Pick a case.</h1>
+    <p>It reads the complaint, looks up Visa's rules and checks the bank's records. Then a person decides.</p>
+  </div></header>
+  <main id="cards" class="wrap"></main>
+</div>
+
+<p id="error" class="error" role="alert" hidden></p>
+
+<main id="case" hidden>
+  <header id="top" class="band"><div class="wrap">
+    <h2 id="title"></h2>
+    <button id="back" type="button" hidden>All cases</button>
+    <p id="complaint"></p>
+  </div></header>
+  <div class="wrap">
+    <ol id="steps" aria-label="The agent's progress"></ol>
+    <p id="doing" class="muted" role="status"></p>
+    <div id="review" hidden></div>
+    <div id="outcome" hidden></div>
+  </div>
+</main>
+
+<footer><div class="wrap muted">
+  <p>Synthetic data. Real agent, live model. Nothing is sent to Visa.</p>
+  <p>Built by Shoaib Ahmed <a href="https://www.linkedin.com/in/shoaib95/">LinkedIn</a> <a href="https://github.com/Shobu95">GitHub</a></p>
+</div></footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+/* Everything from the API reaches the page through here, as text. The case file is written by
+   a model, so nothing on this page may parse it as HTML. */
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter((c) => c != null));     // append() turns strings into text nodes
+  return node;
+}
+
+// The graph's own node names, as GET /demo/disputes/{id} reports them in "step"
+const STEPS = [
+  { nodes: ["intake", "classify"], label: "Classify", doing: "Reading the complaint and choosing a Visa reason code…" },
+  { nodes: ["retrieve_rules"], label: "Rules", doing: "Looking up Visa's rules for that reason code…" },
+  { nodes: ["gather_evidence"], label: "Evidence", doing: "Reading the bank's records…" },
+  { nodes: ["assess"], label: "Assess", doing: "Testing the claim against the evidence and writing the case file…" },
+];
+const VERDICTS = {
+  supported: ["good", "The bank's records support the claim"],
+  weakened: ["warn", "The bank's records weaken the claim"],
+  contradicted: ["bad", "The bank's records contradict the claim"],
+  blocked: ["bad", "There is nothing left to dispute"],
+  unverified: ["plain", "The bank's records don't settle the claim"],
+  evidence_unavailable: ["plain", "The bank's records couldn't be read"],
+};
+const RECOMMENDATIONS = {
+  file: "file the dispute with Visa",
+  do_not_file: "don't file",
+  request_more_info: "get more information before filing",
+};
+const REQUIREMENT_STATUS = {
+  met: "Met",
+  not_met: "Not met",
+  merchant_side: "From the merchant",
+  not_applicable: "Doesn't apply here",
+};
+const OUTCOMES = {
+  filed: ["good", "Filed", "Approved for filing with Visa. This is a demo, so nothing was sent."],
+  rejected: ["plain", "Closed without filing", "It was rejected, so it isn't filed with Visa."],
+  escalated: ["warn", "Escalated", "The two reviewers disagreed, so neither decision stands."],
+  needs_manual_triage: ["plain", "Sent to a human analyst", "The complaint didn't clearly fit a Visa reason code, so the agent stopped instead of guessing."],
+  failed: ["bad", "The agent couldn't finish this case", "Something it depends on failed. Go back to the cases and try again."],
+};
+
+let current = null;      // {id, complaint, reviews}: the case on screen. Replies for any other are dropped
+
+async function api(path, body) {
+  let res;
+  try {
+    res = await fetch("/demo" + path, body && {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Couldn't reach the server. Check your connection and try again.");
+  }
+  const data = await res.json().catch(() => null);        // a proxy's error page isn't JSON
+  if (!res.ok || !data) {
+    const error = new Error(typeof data?.detail === "string" ? data.detail
+                                                             : "The server had a problem. Try again in a minute.");
+    error.status = res.status;
+    throw error;
+  }
+  return data;
+}
+
+function showError(message) {
+  $("error").textContent = message;
+  $("error").hidden = false;
+  $("error").scrollIntoView({ block: "center" });
+}
+
+function lockCards(locked) {
+  for (const card of document.querySelectorAll(".card")) card.disabled = locked;
+}
+
+function pressCard(name) {
+  for (const card of document.querySelectorAll(".card")) card.setAttribute("aria-pressed", card.dataset.name === name);
+}
+
+// ---------------------------------------------------------------- two views: the cases, one case
+
+function openCase(id, scenario) {
+  current = { id, complaint: scenario.complaint, reviews: [] };
+  $("title").textContent = scenario.title;
+  $("complaint").textContent = `“${scenario.complaint}”`;
+  $("complaint").hidden = false;
+  $("review").hidden = $("outcome").hidden = $("back").hidden = $("picker").hidden = true;
+  $("case").hidden = false;
+  history.pushState(null, "");       // so a phone's back button returns to the cases, not off the site
+  scrollTo(0, 0);
+}
+
+function openPicker() {
+  current = null;
+  $("error").hidden = $("case").hidden = true;
+  $("picker").hidden = false;
+  lockCards(false);
+  pressCard(null);
+  scrollTo(0, 0);
+}
+
+addEventListener("popstate", openPicker);
+$("back").onclick = () => history.back();
+
+// ---------------------------------------------------------------- run a case
+
+async function start(scenario) {
+  $("error").hidden = true;
+  lockCards(true);
+  pressCard(scenario.name);
+  let id;
+  try {
+    ({ dispute_id: id } = await api("/disputes", { scenario: scenario.name }));
+  } catch (e) {                      // the 429 lands here
+    lockCards(false);
+    pressCard(null);
+    return showError(e.message);
+  }
+  openCase(id, scenario);
+  drawSteps("intake");
+  poll(id);
+}
+
+async function poll(id, failures = 0) {
+  if (id !== current?.id) return;
+  let d;
+  try {
+    d = await api("/disputes/" + id);
+  } catch (e) {
+    if (id !== current?.id) return;
+    // A phone changing networks drops a request or two; the agent is still working. A 4xx won't change
+    if (failures < 4 && !(e.status >= 400 && e.status < 500)) return setTimeout(() => poll(id, failures + 1), 1500);
+    $("doing").textContent = "";
+    $("back").hidden = false;
+    return showError(e.message);
+  }
+  if (id !== current?.id) return;
+  if (d.status === "processing") {
+    drawSteps(d.step);
+    return setTimeout(() => poll(id), 700);
+  }
+  $("back").hidden = false;
+  if (d.status === "awaiting_review") {
+    drawSteps("supervisor_review");
+    drawReview(d);
+  } else {
+    // failed: step is the node that failed. Triage: only classify ran
+    drawSteps(d.status === "needs_manual_triage" ? "retrieve_rules" : d.step, d.status);
+    drawOutcome(d.status);
+  }
+}
+
+function drawSteps(step, ended) {
+  // A step not in the list is supervisor_review or the end: the agent's part is done.
+  // null while processing means accepted but not started yet
+  let now = step ? STEPS.findIndex((s) => s.nodes.includes(step)) : 0;
+  if (now < 0) now = STEPS.length;
+  $("steps").replaceChildren(...STEPS.map((s, i) => {
+    const state = i < now ? "done" : i > now || ended === "needs_manual_triage" ? "" : ended === "failed" ? "failed" : "now";
+    const li = el("li", state, s.label);
+    if (state === "now") li.setAttribute("aria-current", "step");
+    return li;
+  }));
+  $("doing").textContent = ended ? "" : now < STEPS.length ? STEPS[now].doing
+                                                           : "The agent is done. A person decides from here.";
+}
+
+// ---------------------------------------------------------------- the review screen
+
+/* Display only: "2026-10-30T00:00:00+00:00" -> "30 Oct 2026", "48.5 USD" -> "$48.50",
+   "{'13.1': 20}" -> "13.1 (20)". The facts are the API's, unchanged */
+function tidy(text) {
+  return text
+    .replace(/(\d{4}-\d\d-\d\d)T[\d:.]+(?:\+00:00|Z)/g, (_, day) =>
+      new Date(day + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }))
+    .replace(/(\d+\.\d+) USD/g, (_, n) => "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2 }))
+    .replace(/, by code: \{\}/, "")
+    .replace(/, CE3\.0 eligible: no/, "")
+    .replace(/\{([^}]*)\}/g, (_, inner) => inner.replace(/'([^']+)': (\d+)/g, "$1 ($2)"));
+}
+
+// "10.4 p.22–23" -> "Rule 10.4, page 22–23". GG- sections are the guide's general advice
+function citation(text) {
+  const m = /^(\S+) p\.(\S+)$/.exec(text);
+  return !m ? text : `${m[1].startsWith("GG-") ? "General guidance" : "Rule " + m[1]}, page ${m[2]}`;
+}
+
+// Two people, and what each has done: [name, what it says, class]
+function slots(...people) {
+  return el("ol", "slots", ...people.map(([name, state, kind]) => el("li", kind, el("b", "", name), el("span", "", state))));
+}
+
+function drawReview(d) {
+  const r = d.review, file = r.case_file;
+  const [tone, headline] = VERDICTS[file.verdict] || ["plain", file.verdict];
+  // assess.py's summary ends "... Decisive finding: <finding>": that sentence is written by code
+  const marker = "Decisive finding: ";
+  const at = file.summary.lastIndexOf(marker);
+  const finding = at < 0 ? "" : file.summary.slice(at + marker.length).replace(/([^.!?])$/, "$1.");
+  const second = current.reviews.length > 0;
+
+  const verdict = el("div", "verdict " + tone,
+    el("h2", "", headline),
+    el("div", "sides",
+      el("div", "", el("p", "", "The cardholder says"), el("blockquote", "", current.complaint)),
+      el("div", "", el("p", "", "What decided it"), el("blockquote", "", finding))),
+    el("p", "", "Recommendation: ", el("b", "", RECOMMENDATIONS[file.recommendation] || file.recommendation)));
+
+  const facts = el("dl", tone);
+  const deciding = r.deciding_evidence;                  // first: the rest is mostly zeros
+  for (const line of [...r.evidence].sort((a, b) => (b === deciding) - (a === deciding))) {
+    const colon = line.indexOf(": ");
+    facts.append(el("div", line === deciding ? "deciding" : "",
+      el("dt", "", line.slice(0, colon)), el("dd", "", tidy(line.slice(colon + 2)))));
+  }
+  const parts = el("div", "", el("section", "part", el("h3", "", "What the bank's records show"), facts));
+
+  // Both are empty when the bank couldn't be read (demo.py, public_screen): nothing to show
+  if (file.requirements.length) {
+    parts.append(el("section", "part",
+      el("h3", "", "What Visa's rulebook asks for"),
+      el("p", "muted", "Visa reason code " + r.sources[0]),
+      el("ul", "reqs", ...file.requirements.map((q) => el("li", "",
+        el("p", "", q.requirement),
+        el("div", "",
+          el("p", q.status, REQUIREMENT_STATUS[q.status] || q.status),
+          el("p", "", citation(q.citation)),
+          q.citation_valid === false ? el("p", "unchecked", "Citation failed verification") : null))))));
+  }
+  if (file.model_summary) {
+    parts.append(el("section", "part",
+      el("h3", "", "Case summary"),
+      el("p", "", tidy(file.model_summary)),
+      el("p", "muted", `Written by ${file.model}. The verdict and recommendation are set by code, not by the model.`)));
+  }
+
+  const approve = el("button", "", "Approve filing");
+  const reject = el("button", "", "Reject filing");      // equal weight: the page doesn't lean either way
+  const problem = el("p", "error");
+  problem.setAttribute("role", "alert");
+  problem.hidden = true;
+  approve.onclick = () => decide("approve", [approve, reject], problem);
+  reject.onclick = () => decide("reject", [approve, reject], problem);
+
+  const decision = el("section", "decision",
+    el("h3", "", `Your decision, as Reviewer ${second ? 2 : 1}`),
+    el("p", "", second ? "If you both approve, it's filed with Visa. If you both reject, it's closed. If you disagree, it's escalated."
+      : d.two_reviews ? "Whichever you choose, a second person reviews it too. They won't see your decision."
+      : "Approve to file this dispute with Visa. Reject to close it without filing."),
+    ...(d.two_reviews && !second ? [
+      slots(["Reviewer 1", "You, now", "you"], ["Reviewer 2", "Needed after you", "waiting"]),
+      el("p", "muted", d.two_reviews)] : []),
+    el("div", "buttons", approve, reject), problem);
+
+  const handover = second ? el("div", "handover band",
+    el("div", "",
+      el("h2", "", "A second person has to review this"),
+      el("p", "", d.two_reviews),
+      el("p", "", "You're now Reviewer 2. You get the same screen Reviewer 1 had. You aren't told whether they approved or rejected it, so you judge the case for yourself.")),
+    slots(["Reviewer 1", "Decision hidden", "hidden-choice"], ["Reviewer 2", "You, now", "you"])) : null;
+
+  $("review").replaceChildren(...[handover, verdict, el("div", "columns", parts, decision)].filter(Boolean));
+  $("complaint").hidden = true;                          // the verdict quotes it, beside what decided it
+  $("review").hidden = false;
+}
+
+async function decide(decision, buttons, problem) {
+  const id = current.id;
+  const reviewer = current.reviews.length + 1;
+  problem.hidden = true;
+  for (const b of buttons) b.disabled = true;
+  try {
+    const { status } = await api(`/disputes/${id}/review`, { reviewer: `reviewer-${reviewer}`, decision });
+    if (id !== current?.id) return;
+    current.reviews.push([`Reviewer ${reviewer}`, decision === "approve" ? "Approved" : "Rejected", ""]);
+    if (status === "awaiting_review") {
+      const d = await api("/disputes/" + id);             // the same screen, fetched again
+      if (id !== current?.id) return;
+      drawReview(d);
+      $("review").scrollIntoView({ block: "start" });
+    } else {
+      $("review").hidden = true;
+      $("doing").textContent = "";
+      drawOutcome(status);
+    }
+  } catch (e) {
+    problem.textContent = e.message;
+    problem.hidden = false;
+    for (const b of buttons) b.disabled = false;
+  }
+}
+
+function drawOutcome(status) {
+  const [tone, headline, detail] = OUTCOMES[status] || ["plain", status, ""];
+  $("outcome").className = tone;
+  $("outcome").replaceChildren(...[
+    el("h2", "", headline),
+    el("p", "", detail),
+    current.reviews.length ? slots(...current.reviews) : null].filter(Boolean));
+  $("complaint").hidden = false;
+  $("outcome").hidden = false;
+  scrollTo(0, 0);
+}
+
+// ---------------------------------------------------------------- the cases
+
+(async () => {
+  try {
+    $("cards").append(...(await api("/scenarios")).map((s) => {
+      const card = el("button", "card", el("b", "", s.title), el("span", "", `“${s.complaint}”`), el("i", "", "Investigate"));
+      card.dataset.name = s.name;
+      card.setAttribute("aria-pressed", "false");
+      card.onclick = () => start(s);
+      return card;
+    }));
+  } catch (e) {
+    showError(e.message);
+  }
+})();
+</script>
+</body>
+</html>

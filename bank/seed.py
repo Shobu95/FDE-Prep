@@ -76,7 +76,7 @@ def scenario_bad_merchant(db):
     txn(db, "txn-bad-1", "card-bad", "m-ghostshop", 48.50, NOW - timedelta(days=1), channel="online")
 
 def scenario_high_value(db):
-    # four-eyes: disputes of $500+ need two approvals. Two $1,200 online purchases at the
+    # four-eyes: disputes of $500+ need two reviews. Two $1,200 online purchases at the
     # ghost shop, never delivered: one for approve + approve, one for approve + reject.
     # No rng here, so every other scenario's "random" data stays the same
     db.execute("INSERT INTO cardholders VALUES ('card-high', 'Ayesha Khan', '4417')")

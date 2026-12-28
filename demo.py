@@ -9,6 +9,7 @@ what a visitor can't do:
 Reviewers here are characters the visitor plays, not identities, so the audit log names them
 "demo:reviewer-1" with no key_id: they can't be mistaken for a supervisor with a key.
 """
+import os
 import threading
 import time
 from collections import deque
@@ -18,6 +19,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 import api   # api.py imports this module on its last lines, once everything used here exists
+from assess import deciding_line
+from main import FOUR_EYES_THRESHOLD, second_review_reasons
 
 router = APIRouter(prefix="/demo")
 
@@ -25,22 +28,23 @@ PREFIX = "demo-"
 
 # All but the first are eval cases (evals/cases.jsonl), so the demo shows behaviour that is
 # measured. Copied, not read: evals/ isn't in the image. test_demo.py fails
-# if they drift apart
+# if they drift apart. Titles say what the cardholder claims, never what the agent finds:
+# that would give away the ending
 SCENARIOS = {
-    "failing-merchant": {"title": "The shop that stopped shipping",
-                         "transaction_id": "txn-high-1",   # $1,200: needs two approvals
+    "failing-merchant": {"title": "The order that never arrived",
+                         "transaction_id": "txn-high-1",   # $1,200: needs two reviews
                          "complaint": "I paid for an order and it never arrived."},
-    "fake-online": {"title": "The online charge made in person",
+    "fake-online": {"title": "The purchase I never made",
                     "transaction_id": "txn-fake-1",
                     "complaint": "Someone made an online purchase with my card that I never authorized."},
-    "refunded": {"title": "The refund that already happened",
+    "refunded": {"title": "The order that arrived broken",
                  "transaction_id": "txn-refund-1",
                  "complaint": "The order I placed online with Corner Bistro arrived broken."},
     "duplicate": {"title": "One dinner, charged twice",
                   "transaction_id": "txn-dup-1",
                   "complaint": "Corner Bistro charged me twice for the same dinner, "
                                "two identical charges a minute apart."},
-    "ce3": {"title": "The stranger who was a regular",
+    "ce3": {"title": "The charge I don't recognise",
             "transaction_id": "txn-ce3-1",
             "complaint": "There's an online charge from Corner Bistro on my card that I didn't make."},
 }
@@ -77,9 +81,17 @@ _starts_guard = threading.Lock()   # endpoints run in worker threads: check and 
 
 
 def visitor(request: Request) -> str:
-    # The address that connected. Behind a proxy that is the proxy, and every visitor shares
-    # one hourly limit: too strict, never too loose. X-Forwarded-For isn't read here because
-    # a visitor can send their own
+    """The address the hourly limit counts by. In Azure the app only ever sees the ingress
+    connect, which appends the visitor's address to X-Forwarded-For. Only the rightmost entry
+    is Azure's; the rest is whatever the visitor sent, and trusting it would hand out a fresh
+    limit per made-up address. Put another proxy in front (Front Door) and this must change.
+
+    CONTAINER_APP_NAME is set by Azure Container Apps itself. Anywhere else nothing vouches
+    for the header, so it's ignored and the connecting address counts."""
+    if os.environ.get("CONTAINER_APP_NAME"):
+        forwarded = request.headers.getlist("x-forwarded-for")
+        if forwarded and (address := forwarded[-1].rsplit(",", 1)[-1].strip()):
+            return address
     return request.client.host if request.client else "unknown"
 
 
@@ -95,6 +107,48 @@ def take_slot(who: str) -> None:
             raise HTTPException(429, f"Limit reached: {PER_VISITOR_PER_HOUR} demo disputes an hour. "
                                      "Try again later.")
         _starts.append((now, who))
+
+
+# ---------------------------------------------------------------------------
+# What a visitor may see
+# ---------------------------------------------------------------------------
+
+def public_screen(screen: dict) -> dict:
+    """The review screen, plus which evidence line decided it (deciding_evidence, for the page to
+    highlight), minus the reason the bank couldn't be read. That is a raw error (it
+    can hold internal URLs) and it's for the supervisor, whose screen and audit row keep it.
+    Every field written after the error is replaced, the model's included: the error was in
+    its prompt, so it may have repeated it anywhere."""
+    case = screen["case_file"]
+    if case["verdict"] != "evidence_unavailable":
+        return {**screen, "deciding_evidence": deciding_line(case, screen["evidence"])}
+    finding = "The bank's records couldn't be read, so the claim wasn't checked against them"
+    return {**screen,
+            "evidence": ["Bank records: unavailable"],
+            "deciding_evidence": None,
+            "case_file": {
+                "verdict": case["verdict"],
+                "recommendation": case["recommendation"],
+                "model": case["model"],
+                "checks": [{"check": "evidence", "result": "unavailable", "detail": finding}],
+                "summary": f"Recommendation: {case['recommendation']}. Decisive finding: {finding}",
+                "model_summary": "", "requirements": [], "gaps": []}}
+
+
+def two_reviews(state: dict) -> str | None:
+    """Why this dispute needs two people, in the visitor's words, or None if one is enough.
+    From the state's facts, not its reviews, so it reads the same before and after the first."""
+    reasons = second_review_reasons(state)
+    if not reasons:
+        return None
+    limit = f"${FOUR_EYES_THRESHOLD:,.0f}"
+    amount = (state["evidence"].get("transaction") or {}).get("amount") or 0
+    return " ".join({
+        "amount": f"Disputes of {limit} or more need two people to review them. This one is for ${amount:,.2f}.",
+        "amount_unknown": f"Disputes of {limit} or more need two people to review them. This one's amount "
+                          "couldn't be read, so the same rule applies.",
+        "fallback": "A backup model wrote part of this case, so two people have to review it.",
+    }[r] for r in reasons)
 
 
 # ---------------------------------------------------------------------------
@@ -120,11 +174,15 @@ def start(body: Start, request: Request, bg: BackgroundTasks, g=Depends(api.grap
 @router.get("/disputes/{dispute_id}")
 def get(dispute_id: str = Depends(demo_only), g=Depends(api.graph)):
     """The status, and the review screen with it while the dispute awaits review. As blind as
-    the real one: after the first approval both look exactly as they did before it."""
+    the real one: after the first review both look exactly as they did before it."""
     snapshot = api.load(g, dispute_id)
     status = "processing" if snapshot is None else api.dispute_status(snapshot)
     return {"dispute_id": dispute_id, "status": status,
-            "review": api.review_screen(snapshot) if status == "awaiting_review" else None}
+            # The node that runs next: while processing, the one running now. The page's progress
+            # row shows this. None before the first checkpoint and once the dispute is closed
+            "step": snapshot.next[0] if snapshot and snapshot.next else None,
+            "two_reviews": two_reviews(snapshot.values) if status == "awaiting_review" else None,
+            "review": public_screen(api.review_screen(snapshot)) if status == "awaiting_review" else None}
 
 
 @router.post("/disputes/{dispute_id}/review")

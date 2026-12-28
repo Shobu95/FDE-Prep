@@ -25,7 +25,7 @@ FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 # 10.4 precision 0.85):
 #   passes the gate                  -> normal: fallback output is treated like the primary's
 #   accuracy 0.80 up to the gate     -> usable, but flagged: a fallback-written dispute shows a
-#      (or passes accuracy but          banner and needs two approvals (four-eyes), any amount
+#      (or passes accuracy but          banner and needs two reviews (four-eyes), any amount
 #      misses 10.4 precision)
 #   accuracy below 0.80              -> don't use: no fallback; an outage fails the dispute
 #                                       loudly instead of letting a weak model write it

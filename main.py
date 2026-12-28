@@ -390,7 +390,7 @@ def review_error(review, reviewed: set[str]) -> str | None:
     return None
 
 
-FOUR_EYES_THRESHOLD = 500.0   # disputes of this amount or more need two approvals
+FOUR_EYES_THRESHOLD = 500.0   # disputes of this amount or more need two reviews
 
 
 def fallback_parts(classify_model: str | None, case_file: dict | None) -> list[str]:
@@ -404,25 +404,35 @@ def fallback_parts(classify_model: str | None, case_file: dict | None) -> list[s
     return parts
 
 
-def route_after_review(state: DisputeState) -> str:
-    """One reject closes the dispute; approve + reject escalates; high-value disputes, and
-    any the fallback model wrote, go back for a second, different reviewer before filing."""
-    reviews = state["reviews"]
-    decisions = {r["decision"] for r in reviews}
+def second_review_reasons(state: DisputeState) -> list[str]:
+    """Why one review isn't enough: any of "amount", "amount_unknown" and "fallback", or
+    nothing. The rule route_after_review applies; a screen explaining it reads it from here."""
     # Evidence that failed to load has no transaction: amount None counts as high-value
     amount = (state.get("evidence", {}).get("transaction") or {}).get("amount")
-    if "approve" in decisions and "reject" in decisions:
-        return "escalate"
-    if "reject" in decisions:
-        return "reject"
-    high_value = amount is None or amount >= FOUR_EYES_THRESHOLD
+    reasons = []
+    if amount is None:
+        reasons.append("amount_unknown")
+    elif amount >= FOUR_EYES_THRESHOLD:
+        reasons.append("amount")
     # Fallback output gets a second pair of eyes whatever the amount, while the fallback
     # sits in the middle band (see the bands in llm.py)
-    by_fallback = FALLBACK_NEEDS_FOUR_EYES and bool(
-        fallback_parts(state.get("classify_model"), state.get("case_file")))
-    if (high_value or by_fallback) and len(reviews) < 2:
-        return "supervisor_review"
-    return "file_dispute"
+    if FALLBACK_NEEDS_FOUR_EYES and fallback_parts(state.get("classify_model"), state.get("case_file")):
+        reasons.append("fallback")
+    return reasons
+
+
+def route_after_review(state: DisputeState) -> str:
+    """High-value disputes, and any the fallback model wrote, need two reviews by different
+    people, and both are collected before anything is decided: if a first reject closed the
+    dispute, being asked second would tell the reviewer that the first one approved. Then
+    approve + reject escalates, and otherwise the decision both made (or the only one) stands."""
+    reviews = state["reviews"]
+    if len(reviews) < 2 and second_review_reasons(state):
+        return "supervisor_review"              # whatever the first decision was
+    decisions = {r["decision"] for r in reviews}
+    if decisions == {"approve", "reject"}:
+        return "escalate"
+    return "reject" if decisions == {"reject"} else "file_dispute"
 
 
 def file_dispute(state: DisputeState) -> dict:
@@ -436,7 +446,7 @@ def reject(state: DisputeState) -> dict:
 
 
 def escalate(state: DisputeState) -> dict:
-    """Terminal: reviewers disagreed (placeholder for a senior reviewer's queue)."""
+    """Terminal: reviewers disagreed (placeholder for whoever settles it)."""
     return {"status": "escalated"}
 
 
@@ -696,7 +706,7 @@ def show(graph, dispute_id):
     # From the payload only, so both reviewers see the same banner and the review stays blind
     parts = fallback_parts(payload.get("classify_model"), payload.get("case_file"))
     if parts:
-        rule = "This dispute needs two approvals." if FALLBACK_NEEDS_FOUR_EYES else ""
+        rule = "This dispute needs two reviews." if FALLBACK_NEEDS_FOUR_EYES else ""
         print(f"⚠ FALLBACK MODEL: the {' and '.join(parts)} were written by {FALLBACK_MODEL}, "
               f"not the primary. {rule}".rstrip() + "\n")
     print(f"Dispute ID: {payload['dispute_id']}")

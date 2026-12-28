@@ -88,13 +88,18 @@ UNVERIFIED_POLICY = {
 }
 
 
+def decisive_check(checks: list[dict], verdict: str) -> dict | None:
+    """The check that set the verdict: the first whose result maps to it. None when no check
+    did (unverified)."""
+    return next((c for c in checks if RESULT_TO_VERDICT.get(c["result"]) == verdict), None)
+
+
 def decide(checks: list[dict], verdict: str, reason_code: str) -> tuple[str, str]:
     """(recommendation, decisive finding). Code decides every case: a settled verdict by
     DECIDED and the check that set it (the first one whose result maps to the verdict;
     compute_verdict picked the most severe, so any of them did), unverified by reason code."""
     if verdict in DECIDED:            # evidence_unavailable included: the records weren't read
-        decisive = next(c for c in checks if RESULT_TO_VERDICT.get(c["result"]) == verdict)
-        return DECIDED[verdict], decisive["detail"]
+        return DECIDED[verdict], decisive_check(checks, verdict)["detail"]
     return UNVERIFIED_POLICY[reason_code]
 
 
@@ -122,7 +127,9 @@ def summarize_evidence(evidence: dict) -> list[str]:
         return "yes" if flag else "no"
 
     return [
-        f"Transaction: {t['amount']} {t['currency']} at {t['merchant_id']}, {t['channel']}, {t['timestamp']}",
+        # The name, as the complaint has it. .get: a bank deployed before it returned names
+        f"Transaction: {t['amount']} {t['currency']} at {t.get('merchant_name') or t['merchant_id']}, {t['timestamp']}",
+        f"How it was paid: {t['channel'].replace('_', ' ')}",
         f"Refunded: {yes_no(t['fully_refunded'])}",
         f"Possible duplicates: {len(h['possible_duplicates'])}",
         f"Prior undisputed purchases at this merchant (120–365 days): {len(h['prior_undisputed'])}, "
@@ -133,7 +140,23 @@ def summarize_evidence(evidence: dict) -> list[str]:
     ]
 
 
+# Which line of summarize_evidence each check (checks.py) read its answer from
+EVIDENCE_LINE = {
+    "channel": "How it was paid",
+    "refund": "Refunded",
+    "duplicate": "Possible duplicates",
+    "ce3": "Prior undisputed purchases",
+    "merchant_pattern": "Merchant",
+    "serial_disputer": "Cardholder disputes",
+}
 
+
+def deciding_line(case_file: dict, lines: list[str]) -> str | None:
+    """The evidence line that set the verdict, so a screen can point at it. None when no
+    single line did: nothing settled the claim, or the records couldn't be read."""
+    check = decisive_check(case_file.get("checks", []), case_file.get("verdict"))
+    label = EVIDENCE_LINE.get(check["check"]) if check else None
+    return next((line for line in lines if label and line.startswith(label)), None)
 
 
 

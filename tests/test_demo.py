@@ -4,15 +4,19 @@ Same stubs as test_api.py: the graph, the interrupt, four-eyes and the audit log
 the LLM and the bank aren't."""
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 import api
 import demo
 import main
 import test_api
-from test_api import AYESHA, as_, client, stubbed, submit  # noqa: F401  (client, stubbed: fixtures)
+from assess import compute_verdict, decide
+from checks import run_checks
+from test_api import AYESHA, as_, client, live, stubbed, submit  # noqa: F401  (client, live, stubbed: fixtures)
 
 CASES = Path(__file__).resolve().parent.parent / "evals" / "cases.jsonl"
 
@@ -40,6 +44,9 @@ def test_two_different_reviewers_file_it(client):
     dispute_id = r.json()["dispute_id"]
     before = client.get(f"/demo/disputes/{dispute_id}").json()
     assert before["status"] == "awaiting_review"
+    assert before["step"] == "supervisor_review"
+    assert before["two_reviews"] == ("Disputes of $500 or more need two people to review them. "
+                                       "This one is for $1,200.00.")
     assert before["review"]["case_file"]["verdict"] == "supported"
 
     r = review(client, dispute_id, "reviewer-1")
@@ -50,11 +57,35 @@ def test_two_different_reviewers_file_it(client):
     assert (r.status_code, r.json()["status"]) == (200, "filed")
     assert review(client, dispute_id, "reviewer-2").status_code == 409
     assert client.get(f"/demo/disputes/{dispute_id}").json() == {
-        "dispute_id": dispute_id, "status": "filed", "review": None}
+        "dispute_id": dispute_id, "status": "filed", "step": None, "two_reviews": None, "review": None}
 
     with sqlite3.connect(main.AUDIT_DB) as conn:
         rows = conn.execute("SELECT actor, key_id, action FROM audit ORDER BY id").fetchall()
     assert rows == [("demo:reviewer-1", None, "approve"), ("demo:reviewer-2", None, "approve")]
+
+
+def test_small_disputes_need_one_approval_and_the_page_is_told_so(client):
+    dispute_id = start(client, "duplicate").json()["dispute_id"]
+    assert client.get(f"/demo/disputes/{dispute_id}").json()["two_reviews"] is None
+    assert review(client, dispute_id, "reviewer-1").json()["status"] == "filed"
+
+
+def test_step_is_the_node_running_now(live):
+    http, gate = live                           # classify is held until the gate opens
+    dispute_id = http.post("/demo/disputes", json={"scenario": "failing-merchant"}).json()["dispute_id"]
+
+    def get():
+        return http.get(f"/demo/disputes/{dispute_id}").json()
+
+    deadline = time.monotonic() + 10
+    while (d := get())["step"] != "classify":   # None or intake first, for a moment
+        assert d["status"] == "processing" and time.monotonic() < deadline, d
+        time.sleep(0.02)
+    gate.set()
+    while (d := get())["status"] == "processing":
+        assert time.monotonic() < deadline, d
+        time.sleep(0.02)
+    assert (d["status"], d["step"]) == ("awaiting_review", "supervisor_review")
 
 
 def test_a_real_dispute_is_unreachable(client):
@@ -131,3 +162,58 @@ def test_scenarios_match_the_eval_cases():
     for name in ("fake-online", "refunded", "duplicate", "ce3"):
         case, s = cases[f"case-{name}"], demo.SCENARIOS[name]
         assert (s["transaction_id"], s["complaint"]) == (case["transaction_id"], case["complaint"])
+
+
+def test_the_page_is_served_and_never_parses_api_text_as_html(client):
+    """The case file is written by a model: these are the ways its text could become markup."""
+    r = client.get("/")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert sink not in r.text
+
+
+def test_azure_visitors_are_counted_one_by_one(client, monkeypatch):
+    """Azure appends the real address, so only the last entry counts: neither a shared limit
+    for everyone behind the ingress, nor a new one for each address a visitor makes up."""
+    monkeypatch.setenv("CONTAINER_APP_NAME", "agent")
+
+    def start_from(forwarded):
+        return client.post("/demo/disputes", json={"scenario": "failing-merchant"},
+                           headers={"X-Forwarded-For": forwarded}).status_code
+
+    assert [start_from(f"10.0.0.{i}, 203.0.113.7") for i in range(6)] == [202] * 5 + [429]
+    assert start_from("203.0.113.8") == 202
+
+
+def test_forwarded_header_is_ignored_outside_azure(client, monkeypatch):
+    monkeypatch.delenv("CONTAINER_APP_NAME", raising=False)
+    codes = [client.post("/demo/disputes", json={"scenario": "failing-merchant"},
+                         headers={"X-Forwarded-For": f"203.0.113.{i}"}).status_code for i in range(6)]
+    assert codes == [202] * 5 + [429]
+
+
+def test_visitors_never_see_why_the_bank_failed(client, monkeypatch):
+    """The supervisor does. The stub model repeats the error wherever it writes, as one could."""
+    secret = "HTTPStatusError: 401 for url 'http://bank:8000/mcp'"
+    evidence = {"error": f"bank unavailable: {secret}"}
+
+    def assess(state):
+        checks = run_checks("13.1", evidence)
+        recommendation, finding = decide(checks, compute_verdict(checks), "13.1")
+        return {"case_file": {
+            "verdict": "evidence_unavailable", "recommendation": recommendation, "model": "stub",
+            "checks": checks, "summary": f"{secret} Decisive finding: {finding}", "model_summary": secret,
+            "requirements": [{"requirement": secret, "citation": "13.1 p.55", "status": "not_met"}],
+            "gaps": [secret], "citation_errors": [secret]}}
+
+    monkeypatch.setattr(main, "gather_evidence", lambda s: {"evidence": evidence})
+    monkeypatch.setattr(main, "assess", assess)
+    with TestClient(api.app) as c:                    # a new app start, so the graph gets these stubs
+        dispute_id = start(c).json()["dispute_id"]
+        seen = c.get(f"/demo/disputes/{dispute_id}")
+        supervisor = c.get(f"/disputes/{dispute_id}/review", headers=as_(AYESHA))
+    assert seen.json()["status"] == "awaiting_review"
+    assert "couldn't be read" in seen.json()["two_reviews"]
+    assert seen.json()["review"]["case_file"]["recommendation"] == "request_more_info"
+    assert "bank:8000" not in seen.text and "HTTPStatusError" not in seen.text
+    assert "bank:8000" in supervisor.text

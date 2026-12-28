@@ -26,16 +26,19 @@ def test_threshold_is_500():
     (500.00, [AYESHA], "supervisor_review"),                 # $500 or more: two
     (1200.00, [AYESHA], "supervisor_review"),
     (1200.00, [AYESHA, BILAL], "file_dispute"),
-    (48.50, [("reject", "ayesha")], "reject"),               # one reject closes it
-    (1200.00, [("reject", "ayesha")], "reject"),
+    (48.50, [("reject", "ayesha")], "reject"),               # under $500, one reject closes it
+    (1200.00, [("reject", "ayesha")], "supervisor_review"),  # $500 or more: still two, whatever the first said
+    (1200.00, [("reject", "ayesha"), ("reject", "bilal")], "reject"),
+    (1200.00, [("reject", "ayesha"), BILAL], "escalate"),    # disagreement, in either order
     (1200.00, [AYESHA, ("reject", "bilal")], "escalate"),    # approve + reject
 ])
 def test_routing_by_amount_and_decisions(amount, reviews, route):
     assert route_after_review(state(amount, *reviews)) == route
 
 
-def test_missing_amount_fails_safe_to_two_approvals():
-    s = state(None, AYESHA, evidence={"error": "not found"})
+@pytest.mark.parametrize("first", [AYESHA, ("reject", "ayesha")])
+def test_missing_amount_fails_safe_to_two_reviews(first):
+    s = state(None, first, evidence={"error": "not found"})
     assert route_after_review(s) == "supervisor_review"
 
 
@@ -44,7 +47,9 @@ def test_missing_amount_fails_safe_to_two_approvals():
     (PRIMARY_MODEL, FALLBACK_MODEL),
     (FALLBACK_MODEL, FALLBACK_MODEL),
 ])
-def test_fallback_model_needs_two_approvals_at_any_amount(classify_model, case_model):
+def test_fallback_model_needs_two_reviews_at_any_amount(classify_model, case_model):
+    rejected = state(48.50, ("reject", "ayesha"), classify_model=classify_model, case_model=case_model)
+    assert route_after_review(rejected) == "supervisor_review"
     one = state(48.50, AYESHA, classify_model=classify_model, case_model=case_model)
     two = state(48.50, AYESHA, BILAL, classify_model=classify_model, case_model=case_model)
     assert route_after_review(one) == "supervisor_review"

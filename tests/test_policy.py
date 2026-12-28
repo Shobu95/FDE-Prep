@@ -37,7 +37,7 @@ def test_unverified_policy_covers_every_code_that_reaches_assess():
 @pytest.mark.parametrize("code, evidence, recommendation, finding", [
     ("12.6", fake_evidence(history={"possible_duplicates": [1]}), "file", "charged twice"),
     ("13.1", fake_evidence(merchant_stats={"by_reason_code": {"13.1": 20}}), "file", "never arrived"),
-    ("10.4", fake_evidence(transaction={"channel": "in_person"}), "request_more_info", "in person"),
+    ("10.4", fake_evidence(transaction={"channel": "in_person"}), "request_more_info", "in-person purchase"),
     ("10.4", fake_evidence(history={"ce3_eligible": True, "prior_undisputed": [1, 2]}),
      "request_more_info", "CE3.0"),
     ("10.4", fake_evidence(transaction={"fully_refunded": True}), "do_not_file", "refunded"),

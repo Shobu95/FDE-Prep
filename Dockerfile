@@ -16,6 +16,7 @@ RUN pip install -r requirements.txt
 COPY rules_index.json .
 
 COPY *.py ./
+COPY static/ static/
 
 # Checkpoints and the audit log go to Postgres when DATABASE_URL is set (docker-compose.yml).
 # Without it (a plain docker run) they're SQLite files under /data: mount a volume there

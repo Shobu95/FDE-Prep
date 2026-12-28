@@ -33,6 +33,7 @@ services:
     ports: ["8080:8080"]
     env_file: .env                          # model, Langfuse and API keys: never baked into the image
     environment:
+      DEMO_CLOCK: "2026-11-01T00:00:00+00:00"   # the mock bank's data is frozen at this date (api.py)
       BANK_URL: http://bank:8000/mcp        # services find each other by name; the bank listens on 8000
       DATABASE_URL: postgresql://disputes:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/disputes
       # Local only: the agent owns this database and creates its own tables. In Azure it

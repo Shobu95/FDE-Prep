@@ -102,9 +102,13 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
 
 @mcp.tool()
 def get_transaction(transaction_id: str) -> dict:
-    """Look up one card transaction by ID: amount, merchant, time,
+    """Look up one card transaction by ID: amount, merchant (ID and name), time,
     channel (online or in_person), status, and any refunds issued against it."""
-    rows = query("SELECT * FROM transactions WHERE id = ?", (transaction_id,))
+    # LEFT JOIN: a transaction whose merchant isn't on file is still found, with no name
+    rows = query("""
+        SELECT t.*, m.name AS merchant_name
+        FROM transactions t LEFT JOIN merchants m ON m.id = t.merchant_id
+        WHERE t.id = ?""", (transaction_id,))
     if not rows:
         return {"error": "not found"}
     refunds = query("SELECT * FROM transactions WHERE refund_of = ? ORDER BY timestamp", (transaction_id,))

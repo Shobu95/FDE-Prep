@@ -11,6 +11,7 @@ import socket
 import sqlite3
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -249,6 +250,43 @@ def test_status_does_not_reveal_the_first_review(client):
     assert before == after
     assert "ayesha" not in json.dumps(after)
     assert client.get(f"/disputes/{dispute_id}", headers=as_(BILAL)).json()["status"] == "awaiting_review"
+
+
+@pytest.mark.parametrize("second, status", [("approve", "escalated"), ("reject", "rejected")])
+def test_being_asked_second_says_nothing_about_the_first_decision(client, second, status):
+    """A first reject on a $1,200 dispute used to close it, so a second reviewer could work out
+    that the first had approved. Now a reject and an approve look the same from outside."""
+    seen = []
+    for first in ("approve", "reject"):
+        dispute_id = submit(client, "txn-large")
+        r = review(client, AYESHA, dispute_id, first)
+        screen = client.get(f"/disputes/{dispute_id}/review", headers=as_(BILAL))
+        poll_reply = client.get(f"/disputes/{dispute_id}", headers=as_(BILAL))
+        seen.append([(x.status_code, x.text.replace(dispute_id, "ID")) for x in (r, screen, poll_reply)])
+    assert seen[0] == seen[1]
+    assert r.json()["status"] == "awaiting_review"              # the reject, on the last dispute
+
+    r = review(client, BILAL, dispute_id, second)
+    assert (r.status_code, r.json()["status"]) == (200, status)
+
+
+def test_demo_clock_stamps_disputes_and_its_absence_means_now(client, monkeypatch):
+    def received_at():
+        config = {"configurable": {"thread_id": submit(client)}}
+        return datetime.fromisoformat(api.app.state.graph.get_state(config).values["received_at"])
+
+    monkeypatch.setattr(api, "DEMO_CLOCK", main.SEED_NOW)
+    assert received_at() == datetime.fromisoformat(main.SEED_NOW)
+    monkeypatch.setattr(api, "DEMO_CLOCK", None)
+    assert abs(datetime.now(timezone.utc) - received_at()) < timedelta(minutes=1)
+
+
+def test_a_bad_demo_clock_stops_startup():
+    assert api.load_clock(None) is None and api.load_clock("") is None
+    assert api.load_clock(main.SEED_NOW) == main.SEED_NOW
+    for bad in ("1 Nov 2026", "2026-11-01T00:00:00"):       # not ISO; no timezone
+        with pytest.raises(ValueError):
+            api.load_clock(bad)
 
 
 def test_empty_complaint_is_422_and_nothing_is_queued(client):
