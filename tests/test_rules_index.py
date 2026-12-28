@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-import rules
+from disputes import rules
 
 SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "rules_snapshot.json").read_text())
 
@@ -24,7 +24,7 @@ def digest(rule: dict) -> dict:
 
 
 needs_index = pytest.mark.skipif(not rules.INDEX_FILE.exists(),
-                                 reason="rules_index.json not built (python ingest.py; the PDF isn't in git)")
+                                 reason="rules_index.json not built (python ingestion/ingest.py; the PDF isn't in git)")
 
 
 @needs_index
@@ -79,11 +79,11 @@ def test_search_is_a_lookup_in_reading_order(fake):
 
 @pytest.mark.parametrize("query, section, k", [("changed query", "CE3.0", 2), ("q", "CE3.0", 3), ("q", "12.6", 2)])
 def test_unsaved_search_raises_instead_of_answering(fake, query, section, k):
-    with pytest.raises(KeyError, match="re-run ingest.py"):
+    with pytest.raises(KeyError, match="re-run ingestion/ingest.py"):
         rules.search_rules(query, section=section, k=k)
 
 
 def test_missing_index_says_how_to_build_it(monkeypatch):
     monkeypatch.setattr(rules, "_INDEX", None)
-    with pytest.raises(FileNotFoundError, match="python ingest.py"):
+    with pytest.raises(FileNotFoundError, match="python ingestion/ingest.py"):
         rules.get_rules("13.1")

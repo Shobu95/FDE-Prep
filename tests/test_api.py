@@ -18,9 +18,9 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-import api
-import main
-from llm import PRIMARY_MODEL
+from disputes import api, graph, review as review_module, service, storage
+from disputes.cli import SEED_NOW
+from disputes.llm import PRIMARY_MODEL
 
 PORTAL, AYESHA, BILAL, UNKNOWN = "key-sub-123", "key-ay-456", "key-bi-789", "key-nobody-000"
 AMOUNTS = {"txn-small": 48.50, "txn-large": 1200.00}
@@ -35,21 +35,21 @@ def evidence(transaction_id: str) -> dict:
         "history": {"possible_duplicates": [], "prior_undisputed": [], "ce3_eligible": False},
         "prior_disputes": {"count_last_365_days": 0},
         "merchant_stats": {"disputes": 0, "distinct_cards": 0, "window_days": 30,
-                           "as_of": main.SEED_NOW, "by_reason_code": {}},
+                           "as_of": SEED_NOW, "by_reason_code": {}},
     }
 
 
 @pytest.fixture
 def stubbed(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "CHECKPOINT_DB", str(tmp_path / "checkpoints.db"))
-    monkeypatch.setattr(main, "AUDIT_DB", str(tmp_path / "audit.db"))
+    monkeypatch.setattr(storage, "CHECKPOINT_DB", str(tmp_path / "checkpoints.db"))
+    monkeypatch.setattr(service, "AUDIT_DB", str(tmp_path / "audit.db"))
     # build_graph looks these names up when the app starts, so the stubs are what it wires in
-    monkeypatch.setattr(main, "classify", lambda s: {
+    monkeypatch.setattr(graph, "classify", lambda s: {
         "reason_code": "13.1", "confidence": 0.9, "rationale": "stub", "classify_model": PRIMARY_MODEL})
-    monkeypatch.setattr(main, "retrieve_rules", lambda s: {"rules": [
+    monkeypatch.setattr(graph, "retrieve_rules", lambda s: {"rules": [
         {"section": "13.1", "title": "Merchandise/Services Not Received", "page_start": 5, "page_end": 6}]})
-    monkeypatch.setattr(main, "gather_evidence", lambda s: {"evidence": evidence(s["transaction_id"])})
-    monkeypatch.setattr(main, "assess", lambda s: {"case_file": {"model": PRIMARY_MODEL, "verdict": "supported"}})
+    monkeypatch.setattr(graph, "gather_evidence", lambda s: {"evidence": evidence(s["transaction_id"])})
+    monkeypatch.setattr(graph, "assess", lambda s: {"case_file": {"model": PRIMARY_MODEL, "verdict": "supported"}})
     return monkeypatch
 
 
@@ -67,13 +67,13 @@ def live(stubbed):
     returns. A real server sends the 202 first, so a poll can catch the dispute mid-run,
     and the gate keeps it there until the test has seen it. Yields (http client, gate)."""
     gate = threading.Event()
-    classify = main.classify
+    classify = graph.classify
 
     def gated(state):
         assert gate.wait(10), "test never opened the gate"
         return classify(state)
 
-    stubbed.setattr(main, "classify", gated)
+    stubbed.setattr(graph, "classify", gated)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -220,7 +220,7 @@ def test_four_eyes_rests_on_the_key_not_the_body(client, monkeypatch):
     assert r.status_code == 409
     assert "status: filed" in r.json()["detail"]
 
-    with sqlite3.connect(main.AUDIT_DB) as conn:
+    with sqlite3.connect(service.AUDIT_DB) as conn:
         rows = conn.execute("SELECT actor, key_id, action FROM audit WHERE dispute_id = ? ORDER BY id",
                             (dispute_id,)).fetchall()
         everything = json.dumps(conn.execute("SELECT * FROM audit").fetchall())
@@ -275,15 +275,15 @@ def test_demo_clock_stamps_disputes_and_its_absence_means_now(client, monkeypatc
         config = {"configurable": {"thread_id": submit(client)}}
         return datetime.fromisoformat(api.app.state.graph.get_state(config).values["received_at"])
 
-    monkeypatch.setattr(api, "DEMO_CLOCK", main.SEED_NOW)
-    assert received_at() == datetime.fromisoformat(main.SEED_NOW)
-    monkeypatch.setattr(api, "DEMO_CLOCK", None)
+    monkeypatch.setattr(service, "DEMO_CLOCK", SEED_NOW)
+    assert received_at() == datetime.fromisoformat(SEED_NOW)
+    monkeypatch.setattr(service, "DEMO_CLOCK", None)
     assert abs(datetime.now(timezone.utc) - received_at()) < timedelta(minutes=1)
 
 
 def test_a_bad_demo_clock_stops_startup():
     assert api.load_clock(None) is None and api.load_clock("") is None
-    assert api.load_clock(main.SEED_NOW) == main.SEED_NOW
+    assert api.load_clock(SEED_NOW) == SEED_NOW
     for bad in ("1 Nov 2026", "2026-11-01T00:00:00"):       # not ISO; no timezone
         with pytest.raises(ValueError):
             api.load_clock(bad)
@@ -292,11 +292,11 @@ def test_a_bad_demo_clock_stops_startup():
 def test_empty_complaint_is_422_and_nothing_is_queued(client):
     r = client.post("/disputes", headers=as_(PORTAL), json={"complaint": "   ", "transaction_id": "txn-small"})
     assert r.status_code == 422
-    assert not api._accepted
+    assert not service._accepted
 
 
 def test_a_node_that_raises_shows_as_failed(client, monkeypatch):
     # supervisor_review looks summarize_evidence up when it runs, so this breaks it mid-graph
-    monkeypatch.setattr(main, "summarize_evidence", lambda e: 1 / 0)
+    monkeypatch.setattr(review_module, "summarize_evidence", lambda e: 1 / 0)
     dispute_id = submit(client)
     assert poll(client, dispute_id, until="failed") == "failed"

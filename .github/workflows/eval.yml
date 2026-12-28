@@ -2,10 +2,10 @@ name: eval
 
 on:
   pull_request:
-    paths: ["**.py", "requirements-eval.txt", ".github/workflows/eval.yml"]
+    paths: ["**.py", "pyproject.toml", "requirements-eval.txt", ".github/workflows/eval.yml"]
   push:
     branches: [main]
-    paths: ["**.py", "requirements-eval.txt", ".github/workflows/eval.yml"]
+    paths: ["**.py", "pyproject.toml", "requirements-eval.txt", ".github/workflows/eval.yml"]
   workflow_dispatch:
 
 env:
@@ -26,6 +26,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-eval.txt
       - run: pip install -r requirements-eval.txt pytest==9.2.0
+      - run: pip install -e .      # the disputes package; its dependencies are the line above
       - run: python -m pytest tests -q
 
   eval:
@@ -40,6 +41,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-eval.txt
       - run: pip install -r requirements-eval.txt
+      - run: pip install -e .
       - run: python evals/run_eval.py dispute-classification
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

@@ -1,6 +1,6 @@
 import pytest
 
-from redact import contains_card, redact
+from disputes.redact import contains_card, redact
 
 # (input, redacted, contains_card before redaction)
 CARDS = [

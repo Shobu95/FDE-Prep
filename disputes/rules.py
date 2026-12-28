@@ -1,6 +1,6 @@
 """The Visa rule chunks the agent reads, from rules_index.json.
 
-ingest.py builds that file from the Chroma index: every chunk with its metadata, plus the
+ingestion/ingest.py builds that file from the Chroma index: every chunk with its metadata, plus the
 answers to the fixed searches the agent runs (SEARCHES). The rulebook is static and the
 searches are constant, so both are worked out once at build time. At run time this module
 needs no Chroma, no embedding model and no torch: get_rules is a filter over a list, and
@@ -11,7 +11,9 @@ returned, so a re-ingest can't quietly change what the agent reads."""
 import json
 from pathlib import Path
 
-INDEX_FILE = Path(__file__).parent / "rules_index.json"
+from disputes.state import DisputeState
+
+INDEX_FILE = Path(__file__).resolve().parent.parent / "rules_index.json"   # the repo root
 
 CE3_QUERY = "What data must the merchant provide to qualify for Compelling Evidence 3.0?"
 
@@ -30,7 +32,7 @@ _INDEX = _load()
 
 def _index() -> dict:
     if _INDEX is None:
-        raise FileNotFoundError(f"{INDEX_FILE.name} not found: build it with `python ingest.py` "
+        raise FileNotFoundError(f"{INDEX_FILE.name} not found: build it with `python ingestion/ingest.py` "
                                 "(needs requirements-dev.txt and the Visa PDF)")
     return _INDEX
 
@@ -59,6 +61,11 @@ def get_rules(code: str) -> list[dict]:
     return [_to_rule(c["text"], c["metadata"]) for c in chunks]
 
 
+def retrieve_rules(state: DisputeState) -> dict:
+    """Look up the Visa rule chunks that apply to the classified reason code."""
+    return {"rules": get_rules(state["reason_code"])}
+
+
 def search_rules(query: str, section: str, k: int = 5) -> list[dict]:
     """The k chunks of one section most similar to query, in reading order, as ingest.py
     found them with the embedding model. Only searches listed in SEARCHES were saved: any
@@ -69,7 +76,7 @@ def search_rules(query: str, section: str, k: int = 5) -> list[dict]:
             hits = (_to_rule(by_id[i]["text"], by_id[i]["metadata"]) for i in saved["ids"])
             return sorted(hits, key=lambda r: r["chunk_index"])
     raise KeyError(f"No saved search for {(query, section, k)}: add it to rules.SEARCHES "
-                   "and re-run ingest.py")
+                   "and re-run ingestion/ingest.py")
 
 
 def cite(rules: list[dict]) -> list[str]:

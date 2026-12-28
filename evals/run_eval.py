@@ -7,9 +7,8 @@ if len(sys.argv) != 2:
 DATASET = sys.argv[1]
 
 load_dotenv()
-sys.path.insert(0, ".")          # so we can import main.py from the project root
-from main import classify
-from redact import redact
+from disputes.classify import classify
+from disputes.redact import redact
 from collections import defaultdict
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.runnables import RunnableLambda

@@ -8,7 +8,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 
-from rules import INDEX_FILE, SEARCHES
+from disputes.rules import INDEX_FILE, SEARCHES
 
 PDF_PATH = "data/visa_dispute_guidelines.pdf"
 DB_DIR = "chroma_db"

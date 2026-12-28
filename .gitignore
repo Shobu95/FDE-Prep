@@ -24,7 +24,7 @@ checkpoints.db
 
 # Vector store (generated)
 chroma_db/
-# Built by ingest.py from the PDF: carries the rulebook's text
+# Built by ingestion/ingest.py from the PDF: carries the rulebook's text
 rules_index.json
 
 # OS junk
@@ -32,3 +32,7 @@ rules_index.json
 
 # Logs
 *.log
+
+# Packaging (pip install -e .)
+*.egg-info/
+build/

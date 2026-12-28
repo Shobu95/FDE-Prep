@@ -1,4 +1,5 @@
-# Only what evals/run_eval.py and tests/ import, directly or via main.py / rules.py.
+# Only what evals/run_eval.py and tests/ import, directly or via the disputes package.
+# Then: pip install -e . (the package itself)
 # Pinned to the versions the eval was developed against.
 langgraph==1.2.16
 langgraph-checkpoint-sqlite==3.1.2

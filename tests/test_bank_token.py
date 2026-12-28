@@ -8,9 +8,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-import main
-from assess import compute_verdict
-from checks import run_checks
+from disputes import evidence
+from disputes.assess import compute_verdict
+from disputes.checks import run_checks
 
 
 class FakeMsal:
@@ -23,25 +23,25 @@ class FakeMsal:
 
 
 def test_token_failure_reports_the_code_not_the_description(monkeypatch):
-    monkeypatch.setattr(main, "_msal", FakeMsal({
+    monkeypatch.setattr(evidence, "_msal", FakeMsal({
         "error": "invalid_client",
         "error_description": "AADSTS7000215: Invalid client secret provided. Trace ID: abc Correlation ID: def"}))
     with pytest.raises(RuntimeError) as e:
-        main.bank_token()
+        evidence.bank_token()
     assert str(e.value) == "bank token: invalid_client"
 
 
 def test_token_is_asked_for_the_banks_audience(monkeypatch):
     fake = FakeMsal({"access_token": "t"})
-    monkeypatch.setattr(main, "_msal", fake)
+    monkeypatch.setattr(evidence, "_msal", fake)
     monkeypatch.setenv("BANK_AUDIENCE", "api://bank-x")
-    assert main.bank_token() == "t"
+    assert evidence.bank_token() == "t"
     assert fake.scopes == ["api://bank-x/.default"]
 
 
 class FakeManagedIdentity:
     """Stands in for azure.identity.ManagedIdentityCredential. CI doesn't install
-    azure-identity: main imports it lazily, so a fake module in sys.modules is what it gets."""
+    azure-identity: evidence.py imports it lazily, so a fake module in sys.modules is what it gets."""
     made = 0
 
     def __init__(self, **kwargs):
@@ -60,8 +60,8 @@ def managed_identity(monkeypatch):
     FakeManagedIdentity.made = 0
     monkeypatch.setitem(sys.modules, "azure.identity",
                         types.SimpleNamespace(ManagedIdentityCredential=FakeManagedIdentity))
-    monkeypatch.setattr(main, "_managed_identity", None)
-    monkeypatch.setattr(main, "_msal", None)
+    monkeypatch.setattr(evidence, "_managed_identity", None)
+    monkeypatch.setattr(evidence, "_msal", None)
     monkeypatch.setenv("USE_MANAGED_IDENTITY", "1")
     monkeypatch.setenv("AGENT_IDENTITY_CLIENT_ID", "id-of-the-identity")
     monkeypatch.setenv("BANK_AUDIENCE", "api://bank-x")
@@ -71,27 +71,27 @@ def managed_identity(monkeypatch):
 
 
 def test_managed_identity_needs_no_secret_and_asks_for_the_banks_audience(managed_identity):
-    assert main.bank_token() == "mi-token"
-    assert main._managed_identity.scopes == ["api://bank-x/.default"]
+    assert evidence.bank_token() == "mi-token"
+    assert evidence._managed_identity.scopes == ["api://bank-x/.default"]
     # User-assigned: without its client ID, Azure would look for a system-assigned one
-    assert main._managed_identity.kwargs == {"client_id": "id-of-the-identity"}
-    assert main._msal is None                       # the secret path never ran
+    assert evidence._managed_identity.kwargs == {"client_id": "id-of-the-identity"}
+    assert evidence._msal is None                       # the secret path never ran
 
 
 def test_managed_identity_credential_is_built_once(managed_identity):
     """Its token cache lives on the instance: one per call would hit the endpoint every time."""
     for _ in range(3):
-        main.bank_token()
+        evidence.bank_token()
     assert FakeManagedIdentity.made == 1
-    assert len(main._managed_identity.scopes) == 3
+    assert len(evidence._managed_identity.scopes) == 3
 
 
 def test_managed_identity_failure_reports_the_class_not_the_message(managed_identity):
-    main.bank_token()
-    main._managed_identity.error = type("ClientAuthenticationError", (Exception,), {})(
+    evidence.bank_token()
+    evidence._managed_identity.error = type("ClientAuthenticationError", (Exception,), {})(
         "AADSTS700016: Application not found. Trace ID: abc Correlation ID: def")
     with pytest.raises(RuntimeError) as e:
-        main.bank_token()
+        evidence.bank_token()
     assert str(e.value) == "bank token: managed identity: ClientAuthenticationError"
     assert e.value.__cause__ is None and e.value.__suppress_context__   # message not in the traceback
     assert "AADSTS" not in "".join(traceback.format_exception(e.value))
@@ -99,15 +99,15 @@ def test_managed_identity_failure_reports_the_class_not_the_message(managed_iden
 
 def test_without_the_flag_it_uses_the_client_secret(managed_identity, monkeypatch):
     monkeypatch.delenv("USE_MANAGED_IDENTITY")
-    monkeypatch.setattr(main, "_msal", FakeMsal({"access_token": "secret-path"}))
-    assert main.bank_token() == "secret-path"
+    monkeypatch.setattr(evidence, "_msal", FakeMsal({"access_token": "secret-path"}))
+    assert evidence.bank_token() == "secret-path"
     assert FakeManagedIdentity.made == 0
 
 
 def test_no_credential_chains():
     """DefaultAzureCredential (or any chain) would quietly fall back to whatever works, your
     own az login included. The source must not mention one, let alone use it."""
-    source = (Path(main.__file__)).read_text()
+    source = (Path(evidence.__file__)).read_text()
     assert "DefaultAzureCredential(" not in source and "ChainedTokenCredential" not in source
 
 
@@ -126,8 +126,8 @@ def refused():
 def test_failed_gather_is_missing_evidence_not_a_crash(monkeypatch, failure, shown):
     def gather(*args):
         raise failure
-    monkeypatch.setattr(main, "run_async", gather)
-    out = main.gather_evidence({"transaction_id": "txn-1", "received_at": "t", "dispute_id": "d"}, {})
+    monkeypatch.setattr(evidence, "run_async", gather)
+    out = evidence.gather_evidence({"transaction_id": "txn-1", "received_at": "t", "dispute_id": "d"}, {})
     assert out["evidence"] == {"error": f"bank unavailable: {shown}"}
     # and from there, the verdict says what happened
     assert compute_verdict(run_checks("10.4", out["evidence"])) == "evidence_unavailable"

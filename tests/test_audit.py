@@ -6,8 +6,8 @@ import sqlite3
 
 import pytest
 
-import audit
-from audit import record
+from disputes import audit
+from disputes.audit import record
 
 # The table before key fingerprints, and 6a's version that called the column credential
 BEFORE_KEYS = """

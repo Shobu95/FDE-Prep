@@ -9,14 +9,12 @@ after upgrading langgraph-checkpoint-postgres, whose setup() may have new migrat
 """
 import os
 import sys
-from pathlib import Path
 
 import psycopg
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import audit  # noqa: E402
+from disputes import audit
 
 APP_ROLE = "disputes_app"
 # Every table PostgresSaver.setup() creates. Checked below: a version that adds one would

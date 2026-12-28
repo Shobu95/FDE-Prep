@@ -4,9 +4,9 @@ from typing import Literal
 from dotenv import load_dotenv
 from pydantic import Field, create_model
 
-from checks import run_checks
-from llm import invoke_with_fallback
-from rules import CE3_QUERY, search_rules   # CE3_QUERY lives in rules.py: ingest.py saves its answer
+from disputes.checks import run_checks
+from disputes.llm import invoke_with_fallback
+from disputes.rules import CE3_QUERY, search_rules   # CE3_QUERY lives in rules.py: ingest.py saves its answer
 
 load_dotenv()
 
@@ -339,7 +339,7 @@ if __name__ == "__main__":
     print("compute_verdict([supports, contradicts]):", compute_verdict([supports, contradicts]))
     print("DECIDED covers every verdict but unverified:",
           set(VERDICT_ORDER) - set(DECIDED) == {"unverified"})
-    from main import Classification   # every code that reaches assess has a policy
+    from disputes.classify import Classification   # every code that reaches assess has a policy
     codes = set(Classification.model_fields["reason_code"].annotation.__args__) - {"OTHER"}
     print("UNVERIFIED_POLICY covers every code but OTHER:", set(UNVERIFIED_POLICY) == codes)
 

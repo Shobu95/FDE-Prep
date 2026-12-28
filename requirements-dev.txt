@@ -1,7 +1,9 @@
-# Build-time tools: ingest.py (PDF -> Chroma -> rules_index.json), query.py, explore_pdf.py.
+# Build-time tools, in ingestion/: ingest.py (PDF -> Chroma -> rules_index.json), explore_pdf.py.
 # The agent itself needs none of this: it reads rules_index.json (requirements.txt).
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu   # optional: CPU-only, smaller
 #   pip install -r requirements-dev.txt
+#   pip install -e .                    # the disputes package: ingest.py imports disputes.rules
+#   python ingestion/ingest.py          # from the repo root
 -r requirements.txt
 torch==2.15.0
 sentence-transformers==6.2.0

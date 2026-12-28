@@ -1,7 +1,7 @@
 import pytest
 
-from llm import FALLBACK_MODEL, PRIMARY_MODEL
-from main import FOUR_EYES_THRESHOLD, review_error, route_after_review
+from disputes.llm import FALLBACK_MODEL, PRIMARY_MODEL
+from disputes.review import FOUR_EYES_THRESHOLD, review_error, route_after_review
 
 
 def state(amount, *reviews, classify_model=PRIMARY_MODEL, case_model=PRIMARY_MODEL, evidence=None):
