@@ -3,9 +3,9 @@ import sqlite3
 
 import pytest
 
-from assess import EVIDENCE_LINE, compute_verdict, deciding_line, summarize_evidence
+from disputes.assess import EVIDENCE_LINE, compute_verdict, deciding_line, summarize_evidence
 from bank import seed, server
-from checks import run_checks
+from disputes.checks import run_checks
 
 
 def evidence(txn=None, **overrides):

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-import rules
+from disputes import rules
 
 SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "rules_snapshot.json").read_text())
 

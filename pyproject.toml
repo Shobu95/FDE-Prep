@@ -1,0 +1,22 @@
+# Makes `import disputes` work from anywhere in the repo: pip install -e .
+# Editable, because the package reads files that stay in the repo root (rules_index.json, .env).
+# Dependencies live in the requirements files, one per use, not here:
+#   requirements.txt (the agent), requirements-eval.txt (CI, evals, tests), requirements-dev.txt (ingestion)
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "disputes"
+version = "0.1.0"
+description = "Chargeback dispute pipeline"
+requires-python = ">=3.11"
+
+[tool.setuptools]
+packages = ["disputes", "disputes.static"]
+
+[tool.setuptools.package-data]
+"disputes.static" = ["*.html"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]      # tests/test_evidence_lines.py imports bank/, which isn't part of the package

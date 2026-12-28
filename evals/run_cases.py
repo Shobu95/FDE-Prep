@@ -5,8 +5,7 @@ from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.memory import InMemorySaver
 
 load_dotenv()
-sys.path.insert(0, ".")
-from main import build_graph, submit_dispute
+from disputes.main import build_graph, submit_dispute
 
 langfuse = get_client()
 graph = build_graph().compile(checkpointer=InMemorySaver())

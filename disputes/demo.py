@@ -18,9 +18,9 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-import api   # api.py imports this module on its last lines, once everything used here exists
-from assess import deciding_line
-from main import FOUR_EYES_THRESHOLD, second_review_reasons
+from disputes import api   # api.py imports this module on its last lines, once everything used here exists
+from disputes.assess import deciding_line
+from disputes.main import FOUR_EYES_THRESHOLD, second_review_reasons
 
 router = APIRouter(prefix="/demo")
 

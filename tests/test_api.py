@@ -18,9 +18,9 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-import api
-import main
-from llm import PRIMARY_MODEL
+from disputes import api
+from disputes import main
+from disputes.llm import PRIMARY_MODEL
 
 PORTAL, AYESHA, BILAL, UNKNOWN = "key-sub-123", "key-ay-456", "key-bi-789", "key-nobody-000"
 AMOUNTS = {"txn-small": 48.50, "txn-large": 1200.00}

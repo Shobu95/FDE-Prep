@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import api
-import demo
-import main
+from disputes import api
+from disputes import demo
+from disputes import main
 import test_api
-from assess import compute_verdict, decide
-from checks import run_checks
+from disputes.assess import compute_verdict, decide
+from disputes.checks import run_checks
 from test_api import AYESHA, as_, client, live, stubbed, submit  # noqa: F401  (client, live, stubbed: fixtures)
 
 CASES = Path(__file__).resolve().parent.parent / "evals" / "cases.jsonl"

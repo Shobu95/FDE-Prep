@@ -9,7 +9,7 @@ import openai
 import pytest
 from tenacity import wait_none
 
-import llm
+from disputes import llm
 
 REQUEST = httpx.Request("POST", "http://127.0.0.1:9")
 

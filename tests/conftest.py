@@ -6,8 +6,6 @@ reached a model would fail on auth instead of spending quota. setdefault + load_
 no-override rule keep them in place even when a local .env has real keys."""
 import json
 import os
-import sys
-from pathlib import Path
 
 for key in ("GROQ_API_KEY", "OPENROUTER_API_KEY"):
     os.environ.setdefault(key, "test-placeholder-never-valid")
@@ -27,5 +25,3 @@ os.environ["API_KEYS"] = json.dumps({
     "key-ay-456": {"name": "ayesha", "role": "supervisor"},
     "key-bi-789": {"name": "bilal", "role": "supervisor"},
 })
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # import from the project root

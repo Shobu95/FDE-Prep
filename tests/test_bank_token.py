@@ -8,9 +8,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-import main
-from assess import compute_verdict
-from checks import run_checks
+from disputes import main
+from disputes.assess import compute_verdict
+from disputes.checks import run_checks
 
 
 class FakeMsal:

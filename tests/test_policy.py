@@ -1,9 +1,9 @@
 import pytest
 
-from assess import (DECIDED, UNVERIFIED_POLICY, VERDICT_ORDER, compute_verdict, decide,
+from disputes.assess import (DECIDED, UNVERIFIED_POLICY, VERDICT_ORDER, compute_verdict, decide,
                     finish_requirements)
-from checks import fake_evidence, run_checks
-from main import Classification
+from disputes.checks import fake_evidence, run_checks
+from disputes.main import Classification
 
 
 def check(result):

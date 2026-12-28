@@ -11,7 +11,7 @@ returned, so a re-ingest can't quietly change what the agent reads."""
 import json
 from pathlib import Path
 
-INDEX_FILE = Path(__file__).parent / "rules_index.json"
+INDEX_FILE = Path(__file__).resolve().parent.parent / "rules_index.json"   # the repo root
 
 CE3_QUERY = "What data must the merchant provide to qualify for Compelling Evidence 3.0?"
 

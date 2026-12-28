@@ -1,6 +1,6 @@
 import pytest
 
-from assess import covered_pages, invalid_citations
+from disputes.assess import covered_pages, invalid_citations
 
 # Two 10.4 chunks covering p.23 and p.23-24; nothing else was sent
 RULES_SENT = [{"section": "10.4", "page_start": 23, "page_end": 23},

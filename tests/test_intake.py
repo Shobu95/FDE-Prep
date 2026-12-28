@@ -1,7 +1,7 @@
 import pytest
 
-from main import intake, submit_dispute
-from redact import redact
+from disputes.main import intake, submit_dispute
+from disputes.redact import redact
 
 RAW = "Someone used my card 4111 1111 1111 1111 online"
 

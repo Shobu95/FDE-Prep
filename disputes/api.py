@@ -31,8 +31,8 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Re
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-import main
-from main import build_graph, fallback_parts, resume_and_record, run_config, submit_dispute
+from disputes import main
+from disputes.main import build_graph, fallback_parts, resume_and_record, run_config, submit_dispute
 
 log = logging.getLogger(__name__)
 
@@ -273,6 +273,6 @@ def post_review(dispute_id: str, body: Review, g=Depends(graph), c=Depends(requi
 
 
 # Last, not at the top: demo.py calls the functions above, so they have to exist first
-from demo import router as demo_router  # noqa: E402
+from disputes.demo import router as demo_router  # noqa: E402
 
 app.include_router(demo_router)
